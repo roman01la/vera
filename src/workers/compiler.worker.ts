@@ -317,22 +317,6 @@ async function loadRealEmception(): Promise<void> {
     await emFS.preloadLazy('/lazy/wasm')
     // Emscripten pack is lazy-loaded on first access during compilation.
     // We store the optimized sysroot libs to write AFTER the pack loads.
-    // Load LLVM 19 WASM binaries — write to /wasm/ AFTER pack preload
-    // so they override the LLVM 15 versions from the pack
-    postProgress('init', 'Loading LLVM 19 toolchain binaries...')
-    const wasmBinaries = ['llvm-box.wasm', 'binaryen-box.wasm']
-    await Promise.all(wasmBinaries.map(async (name) => {
-      try {
-        const resp = await fetch(`/wasm/${name}`)
-        if (resp.ok) {
-          const data = new Uint8Array(await resp.arrayBuffer())
-          // Write to the ACTUAL path (through the symlink to /lazy/wasm/)
-          emFS.writeFile(`/lazy/wasm/${name}`, data)
-          postProgress('init', `Loaded ${name} (${(data.length / 1024 / 1024).toFixed(1)}MB)`)
-        }
-      } catch { /* fall back to pack version */ }
-    }))
-
     postProgress('init', 'Loading optimized sysroot libraries...')
     const optimizedLibs: Array<{ name: string; data: Uint8Array }> = []
     const libNames = ['libc.a', 'libc++.a', 'libc++abi.a', 'libcompiler_rt.a', 'libdlmalloc.a']
@@ -392,6 +376,8 @@ async function loadRealEmception(): Promise<void> {
     const errMsg = err instanceof Error ? `${err.message}\n${err.stack}` : String(err)
     console.error('[compiler.worker] Failed to load Emception:', errMsg)
     postProgress('init', `Failed to load Emception — falling back to stub mode: ${errMsg}`)
+    // Always send error regardless of prewarm suppression
+    self.postMessage({ type: 'error', message: `Emception init failed: ${errMsg.substring(0, 500)}` })
     loadStubEmception()
   }
 }
