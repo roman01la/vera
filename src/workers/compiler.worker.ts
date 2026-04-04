@@ -687,7 +687,7 @@ async function compile(files: CppFile[], extraFlags?: string[], mode: 'debug' | 
       const allCppPaths = [
         ...cppFiles.map(f => f.path.startsWith('/') ? f.path : `/working/${f.path}`),
         '/working/verilated_light.cpp',
-        ...(isDebug ? ['/verilator/include/verilated_vcd_c.cpp'] : []),
+        // VCD tracing is now done via manual buffer in the harness — no verilated_vcd_c.cpp needed
       ]
 
       const sysroot = '/emscripten/cache/sysroot'

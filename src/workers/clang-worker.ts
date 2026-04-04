@@ -56,6 +56,33 @@ self.onmessage = async (e: MessageEvent) => {
         // Preload wasm pack (has llvm-box.wasm)
         await emFS.preloadLazy('/lazy/wasm')
 
+        // Load Verilator headers
+        try {
+          const headersResp = await fetch(`${origin}/wasm/verilator-headers.json`)
+          if (headersResp.ok) {
+            const headers: Record<string, string> = await headersResp.json()
+            emFS.mkdirTree('/verilator/include')
+            for (const [name, content] of Object.entries(headers)) {
+              if (name.includes('/')) {
+                try { emFS.mkdirTree('/verilator/include/' + name.substring(0, name.lastIndexOf('/'))) } catch { /* exists */ }
+              }
+              emFS.writeFile(`/verilator/include/${name}`, content)
+            }
+            // Write verilated_config.h
+            emFS.writeFile('/verilator/include/verilated_config.h', [
+              '#ifndef VERILATED_CONFIG_H_',
+              '#define VERILATED_CONFIG_H_',
+              '#define VERILATOR_PRODUCT "Verilator"',
+              '#define VERILATOR_VERSION "5.046"',
+              '#define VERILATOR_VERSION_INTEGER 5046000',
+              '#define VL_THREADED 0',
+              '#define VL_DEBUG 0',
+              '#define VL_COVERAGE 0',
+              '#endif',
+            ].join('\n'))
+          }
+        } catch { /* non-fatal */ }
+
         // Load optimized sysroot libs
         const libNames = ['libc.a', 'libc++.a', 'libc++abi.a', 'libcompiler_rt.a', 'libdlmalloc.a']
         try { emFS.mkdirTree('/opt/sysroot-lib') } catch { /* exists */ }

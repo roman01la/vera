@@ -76,110 +76,80 @@ export function generateHarness(options: HarnessOptions): string {
   const hasClk = signals.some((s) => s.name === clockSignal)
   const hasReset = signals.some((s) => s.name === resetSignal)
 
-  const tracingIncludes = enableTracing
-    ? `
-#if VM_TRACE
-#include "verilated_vcd_c.h"
-#endif
-`
-    : ''
+  const tracingIncludes = ''  // No verilated_vcd_c.h needed — manual VCD writer
+
+  // Manual VCD writer — stores signal changes in a string buffer, no file I/O.
+  // Uses safe VCD identifiers (a-z, A-Z) to avoid C++ string escaping issues.
+  function vcdId(index: number): string {
+    // Use a-z (97-122), A-Z (65-90) — safe in C++ strings
+    if (index < 26) return String.fromCharCode(97 + index)  // a-z
+    if (index < 52) return String.fromCharCode(65 + index - 26)  // A-Z
+    return String.fromCharCode(48 + index - 52)  // 0-9 fallback
+  }
 
   const tracingGlobals = enableTracing
     ? `
-#if VM_TRACE
-static VerilatedVcdC* tfp = nullptr;
 static bool tracing_enabled = false;
-// In-memory VCD buffer for streaming to JS
 static std::string vcd_buffer;
-#endif
+static bool vcd_header_written = false;
+${signals.map((sig) => `static uint64_t prev_${sig.name} = ~0ULL;`).join('\n')}
+
+static void vcd_write_header() {
+    vcd_buffer.clear();
+    vcd_buffer += "$timescale 1ns $end\\n";
+    vcd_buffer += "$scope module top $end\\n";
+${signals.map((sig, i) => {
+  const id = vcdId(i)
+  return `    vcd_buffer += "$var wire ${sig.width} ${id} ${sig.name} $end\\n";`
+}).join('\n')}
+    vcd_buffer += "$upscope $end\\n";
+    vcd_buffer += "$enddefinitions $end\\n";
+    vcd_header_written = true;
+}
+
+static void vcd_dump_signals() {
+    if (!top) return;
+    char buf[128];
+    snprintf(buf, sizeof(buf), "#%llu\\n", (unsigned long long)sim_time);
+    vcd_buffer += buf;
+${signals.map((sig, i) => {
+  const id = vcdId(i)
+  if (sig.width === 1) {
+    return `    { uint64_t v = top->${sig.name}; if (v != prev_${sig.name}) { vcd_buffer += (v ? '1' : '0'); vcd_buffer += '${id}'; vcd_buffer += '\\n'; prev_${sig.name} = v; } }`
+  } else {
+    return `    { uint64_t v = top->${sig.name}; if (v != prev_${sig.name}) { vcd_buffer += "b"; for (int b = ${sig.width - 1}; b >= 0; b--) vcd_buffer += ((v >> b) & 1) ? '1' : '0'; vcd_buffer += " ${id}\\n"; prev_${sig.name} = v; } }`
+  }
+}).join('\n')}
+}
 `
     : ''
 
-  const tracingInit = enableTracing
-    ? `
-#if VM_TRACE
-    contextp->traceEverOn(true);
-#endif
-`
-    : ''
-
+  const tracingInit = ''
   const tracingEval = enableTracing
     ? `
-#if VM_TRACE
-    if (tracing_enabled && tfp) {
-        tfp->dump(contextp->time());
+    if (tracing_enabled) {
+        if (!vcd_header_written) vcd_write_header();
+        vcd_dump_signals();
     }
-#endif
 `
     : ''
 
-  const tracingDestroy = enableTracing
-    ? `
-#if VM_TRACE
-    if (tfp) {
-        tfp->close();
-        delete tfp;
-        tfp = nullptr;
-    }
-#endif
-`
-    : ''
+  const tracingDestroy = ''
 
-  const tracingFunctions = enableTracing
-    ? `
+  const tracingFunctions = `
 SIM_EXPORT
 void sim_enable_trace(bool enable) {
-#if VM_TRACE
-    if (enable && !tfp && top) {
-        tfp = new VerilatedVcdC;
-        top->trace(tfp, 99);
-        tfp->open("/tmp/trace.vcd");
-        tracing_enabled = true;
-    } else if (!enable && tfp) {
-        tfp->close();
-        delete tfp;
-        tfp = nullptr;
-        tracing_enabled = false;
-    }
     tracing_enabled = enable;
-#endif
+    if (enable && !vcd_header_written) {
+        vcd_buffer.clear();
+${signals.map((sig) => `        prev_${sig.name} = ~0ULL;`).join('\n')}
+    }
 }
 
 SIM_EXPORT
 const char* sim_get_vcd_data(uint32_t* len) {
-#if VM_TRACE
-    if (tfp) {
-        tfp->flush();
-    }
-    // Read VCD from the memory-backed file
-    FILE* f = fopen("/tmp/trace.vcd", "rb");
-    if (!f) {
-        *len = 0;
-        return "";
-    }
-    fseek(f, 0, SEEK_END);
-    long size = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    // Use the static vcd_buffer to hold the data
-    vcd_buffer.resize(size);
-    fread(&vcd_buffer[0], 1, size, f);
-    fclose(f);
-    *len = static_cast<uint32_t>(size);
+    *len = static_cast<uint32_t>(vcd_buffer.size());
     return vcd_buffer.c_str();
-#else
-    *len = 0;
-    return "";
-#endif
-}
-`
-    : `
-SIM_EXPORT
-void sim_enable_trace(bool) {}
-
-SIM_EXPORT
-const char* sim_get_vcd_data(uint32_t* len) {
-    *len = 0;
-    return "";
 }
 `
 
