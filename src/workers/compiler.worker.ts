@@ -355,10 +355,28 @@ async function loadRealEmception(): Promise<void> {
       onrunprocess: () => ({ returncode: 1, stdout: '', stderr: 'Sub-process not supported' }),
     }
 
-    const llvm = await new LlvmBoxProcessClass(processConfig)
+    // Load LLVM 19 WASM binary via fetch (bypasses virtual FS issues)
+    let llvmWasmBinary: Uint8Array | undefined
+    let binaryenWasmBinary: Uint8Array | undefined
+    try {
+      const [llvmResp, binResp] = await Promise.all([
+        fetch('/wasm/llvm-box.wasm'),
+        fetch('/wasm/binaryen-box.wasm'),
+      ])
+      if (llvmResp.ok) llvmWasmBinary = new Uint8Array(await llvmResp.arrayBuffer())
+      if (binResp.ok) binaryenWasmBinary = new Uint8Array(await binResp.arrayBuffer())
+    } catch { /* fall back to pack version */ }
+
+    const llvm = await new LlvmBoxProcessClass({
+      ...processConfig,
+      ...(llvmWasmBinary ? { wasmBinary: llvmWasmBinary } : {}),
+    })
 
     postProgress('init', 'Loading Binaryen...')
-    const binaryen = await new BinaryenBoxProcessClass(processConfig)
+    const binaryen = await new BinaryenBoxProcessClass({
+      ...processConfig,
+      ...(binaryenWasmBinary ? { wasmBinary: binaryenWasmBinary } : {}),
+    })
 
     fileSystem = emFS as EmceptionFS
     clangTool = llvm as EmceptionTool
@@ -376,8 +394,8 @@ async function loadRealEmception(): Promise<void> {
     const errMsg = err instanceof Error ? `${err.message}\n${err.stack}` : String(err)
     console.error('[compiler.worker] Failed to load Emception:', errMsg)
     postProgress('init', `Failed to load Emception — falling back to stub mode: ${errMsg}`)
-    // Always send error regardless of prewarm suppression
-    self.postMessage({ type: 'error', message: `Emception init failed: ${errMsg.substring(0, 500)}` })
+    // Force-send error to main thread — bypasses prewarm suppression
+    self.postMessage({ type: 'progress', stage: 'init', message: `EMCEPTION INIT ERROR: ${errMsg.substring(0, 500)}` })
     loadStubEmception()
   }
 }
