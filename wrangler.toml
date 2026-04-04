@@ -7,3 +7,7 @@ main = "worker/index.ts"
 directory = "deploy"
 binding = "ASSETS"
 serve_directly = false
+
+[[r2_buckets]]
+bucket_name = "vera-assets"
+binding = "R2"
