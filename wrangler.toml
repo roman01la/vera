@@ -1,0 +1,9 @@
+name = "vera"
+account_id = "b49f562ad79d2cfcb9148a2427ee2454"
+compatibility_date = "2025-01-01"
+main = "worker/index.ts"
+
+[assets]
+directory = "deploy"
+binding = "ASSETS"
+serve_directly = false
