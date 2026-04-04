@@ -53,8 +53,9 @@ self.onmessage = async (e: MessageEvent) => {
         emFS.symlink('/lazy/emscripten', '/emscripten')
         emFS.symlink('/lazy/wasm', '/wasm')
 
-        // Preload wasm pack (has llvm-box.wasm)
-        await emFS.preloadLazy('/lazy/wasm')
+        // Preload packs
+        await emFS.preloadLazy('/lazy/wasm')       // has llvm-box.wasm
+        await emFS.preloadLazy('/lazy/emscripten')  // has sysroot headers + libs
 
         // Load Verilator headers
         try {
