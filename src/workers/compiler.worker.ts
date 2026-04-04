@@ -696,7 +696,7 @@ async function compile(files: CppFile[], extraFlags?: string[], mode: 'debug' | 
         '-std=c++17',
         '-O3',
         '-msimd128',
-        '-fwasm-exceptions',              // Native WASM exceptions — no invoke_* JS stubs
+        '-fno-exceptions',
         '-ffunction-sections',
         '-fdata-sections',
         '-I/verilator/include',
