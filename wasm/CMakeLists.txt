@@ -1,0 +1,335 @@
+cmake_minimum_required(VERSION 3.15)
+project(VerilatorWasm LANGUAGES CXX)
+
+# Verilator source root
+set(VERILATOR_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/verilator")
+set(VERILATOR_SRC "${VERILATOR_ROOT}/src")
+
+# Directory where pre-generated files (bison/flex/astgen) are placed
+# by the build script before invoking emcmake
+set(GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated"
+    CACHE PATH "Directory containing pre-generated parser/lexer/ast files")
+
+# Version info
+set(PACKAGE_NAME "Verilator")
+set(PACKAGE_VERSION "5.046 devel")
+set(PACKAGE_VERSION_NUMBER_STRING "5.046")
+set(VERILATOR_VERSION_INTEGER 5046000)
+
+#
+# Configure generated headers
+#
+
+# config_package.h — the .in file uses Autoconf-style substitution (not CMake @VAR@),
+# so we write it directly instead of using configure_file.
+file(READ "${VERILATOR_SRC}/config_package.h.in" _config_pkg)
+string(REPLACE
+    "#define PACKAGE_STRING \"\""
+    "#define PACKAGE_STRING \"${PACKAGE_NAME} ${PACKAGE_VERSION}\""
+    _config_pkg "${_config_pkg}")
+string(REPLACE
+    "#define PACKAGE_VERSION_NUMBER_STRING \"0.000\""
+    "#define PACKAGE_VERSION_NUMBER_STRING \"${PACKAGE_VERSION_NUMBER_STRING}\""
+    _config_pkg "${_config_pkg}")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/config_package.h" "${_config_pkg}")
+
+# verilated_config.h
+configure_file(
+    "${VERILATOR_ROOT}/include/verilated_config.h.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/include/verilated_config.h"
+    @ONLY
+)
+
+#
+# Source files (from src/CMakeLists.txt COMMON_SOURCES)
+#
+set(COMMON_SOURCES
+    Verilator.cpp
+    V3Active.cpp
+    V3ActiveTop.cpp
+    V3Assert.cpp
+    V3AssertPre.cpp
+    V3AssertProp.cpp
+    V3Ast.cpp
+    V3AstNodes.cpp
+    V3Begin.cpp
+    V3Branch.cpp
+    V3Broken.cpp
+    V3CCtors.cpp
+    V3CUse.cpp
+    V3Case.cpp
+    V3Cast.cpp
+    V3Cfg.cpp
+    V3CfgBuilder.cpp
+    V3CfgLiveVariables.cpp
+    V3Class.cpp
+    V3Clean.cpp
+    V3Clock.cpp
+    V3Combine.cpp
+    V3Common.cpp
+    V3Control.cpp
+    V3Coverage.cpp
+    V3CoverageJoin.cpp
+    V3Dead.cpp
+    V3Delayed.cpp
+    V3Depth.cpp
+    V3DepthBlock.cpp
+    V3Descope.cpp
+    V3Dfg.cpp
+    V3DfgAstToDfg.cpp
+    V3DfgBreakCycles.cpp
+    V3DfgColorSCCs.cpp
+    V3DfgCse.cpp
+    V3DfgDataType.cpp
+    V3DfgDecomposition.cpp
+    V3DfgDfgToAst.cpp
+    V3DfgOptimizer.cpp
+    V3DfgPasses.cpp
+    V3DfgPeephole.cpp
+    V3DfgPushDownSels.cpp
+    V3DfgRegularize.cpp
+    V3DfgSynthesize.cpp
+    V3DiagSarif.cpp
+    V3DupFinder.cpp
+    V3EmitCBase.cpp
+    V3EmitCConstPool.cpp
+    V3EmitCFunc.cpp
+    V3EmitCHeaders.cpp
+    V3EmitCImp.cpp
+    V3EmitCInlines.cpp
+    V3EmitCMain.cpp
+    V3EmitCModel.cpp
+    V3EmitCPch.cpp
+    V3EmitCSyms.cpp
+    V3EmitMk.cpp
+    V3EmitMkJson.cpp
+    V3EmitV.cpp
+    V3Error.cpp
+    V3ExecGraph.cpp
+    V3Expand.cpp
+    V3File.cpp
+    V3FileLine.cpp
+    V3Force.cpp
+    V3Fork.cpp
+    V3FuncOpt.cpp
+    V3Gate.cpp
+    V3Global.cpp
+    V3Graph.cpp
+    V3GraphAcyc.cpp
+    V3GraphAlg.cpp
+    V3GraphPathChecker.cpp
+    V3GraphTest.cpp
+    V3Hash.cpp
+    V3Hasher.cpp
+    V3HierBlock.cpp
+    V3Inline.cpp
+    V3InlineCFuncs.cpp
+    V3Inst.cpp
+    V3InstrCount.cpp
+    V3Interface.cpp
+    V3LibMap.cpp
+    V3Life.cpp
+    V3LifePost.cpp
+    V3LiftExpr.cpp
+    V3LinkCells.cpp
+    V3LinkDot.cpp
+    V3LinkDotIfaceCapture.cpp
+    V3LinkInc.cpp
+    V3LinkJump.cpp
+    V3LinkLValue.cpp
+    V3LinkLevel.cpp
+    V3LinkParse.cpp
+    V3LinkResolve.cpp
+    V3Localize.cpp
+    V3MergeCond.cpp
+    V3Name.cpp
+    V3Number.cpp
+    V3OptionParser.cpp
+    V3Options.cpp
+    V3Order.cpp
+    V3OrderGraphBuilder.cpp
+    V3OrderMoveGraph.cpp
+    V3OrderParallel.cpp
+    V3OrderProcessDomains.cpp
+    V3OrderSerial.cpp
+    V3Os.cpp
+    V3Param.cpp
+    V3ParseGrammar.cpp
+    V3ParseImp.cpp
+    V3ParseLex.cpp
+    V3PreProc.cpp
+    V3PreShell.cpp
+    V3Premit.cpp
+    V3ProtectLib.cpp
+    V3RandSequence.cpp
+    V3Randomize.cpp
+    V3Reloop.cpp
+    V3Reorder.cpp
+    V3Sampled.cpp
+    V3Sched.cpp
+    V3SchedAcyclic.cpp
+    V3SchedPartition.cpp
+    V3SchedReplicate.cpp
+    V3SchedTiming.cpp
+    V3SchedTrigger.cpp
+    V3SchedUtil.cpp
+    V3SchedVirtIface.cpp
+    V3Scope.cpp
+    V3Scoreboard.cpp
+    V3Slice.cpp
+    V3Split.cpp
+    V3SplitAs.cpp
+    V3SplitVar.cpp
+    V3StackCount.cpp
+    V3Stats.cpp
+    V3StatsReport.cpp
+    V3String.cpp
+    V3Subst.cpp
+    V3TSP.cpp
+    V3Table.cpp
+    V3Task.cpp
+    V3ThreadPool.cpp
+    V3Timing.cpp
+    V3Trace.cpp
+    V3TraceDecl.cpp
+    V3Tristate.cpp
+    V3Udp.cpp
+    V3Undriven.cpp
+    V3UndrivenCapture.cpp
+    V3Unknown.cpp
+    V3Unroll.cpp
+    V3UnrollGen.cpp
+    V3VariableOrder.cpp
+    V3Waiver.cpp
+    V3Width.cpp
+    V3WidthCommit.cpp
+    V3WidthSel.cpp
+)
+
+# Prepend source directory path to each source file
+list(TRANSFORM COMMON_SOURCES PREPEND "${VERILATOR_SRC}/")
+
+# Add the pre-generated V3Const__gen.cpp (generated by astgen, placed by build script)
+list(APPEND COMMON_SOURCES "${GENERATED_DIR}/V3Const__gen.cpp")
+
+# Emscripten compatibility stubs
+if(EMSCRIPTEN)
+    list(APPEND COMMON_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/emscripten_stubs.cpp")
+endif()
+
+#
+# Build target
+#
+add_executable(verilator_bin ${COMMON_SOURCES})
+
+#
+# Compile definitions
+#
+target_compile_definitions(verilator_bin PRIVATE
+    YYDEBUG
+    DEFENV_VERILATOR_ROOT="/verilator"
+    DEFENV_SYSTEMC=""
+    DEFENV_SYSTEMC_ARCH=""
+    DEFENV_SYSTEMC_INCLUDE=""
+    DEFENV_SYSTEMC_LIBDIR=""
+    DEFENV_VERILATOR_SOLVER=""
+)
+
+# Emscripten/WASM has no native CPU arch, so skip the VL_CPU_RELAX asm check
+if(EMSCRIPTEN)
+    target_compile_definitions(verilator_bin PRIVATE
+        VL_IGNORE_UNKNOWN_ARCH
+    )
+endif()
+
+#
+# Include directories
+#
+target_include_directories(verilator_bin PRIVATE
+    "${VERILATOR_SRC}"
+    "${VERILATOR_ROOT}/include"
+    "${CMAKE_CURRENT_BINARY_DIR}"            # config_package.h
+    "${CMAKE_CURRENT_BINARY_DIR}/include"    # verilated_config.h
+    "${GENERATED_DIR}"                        # V3ParseBison.h, config_rev.h, astgen outputs, flex outputs
+)
+
+# FlexLexer.h - needed by Verilator's lexer.
+# When cross-compiling (e.g. Emscripten), find_path won't search host paths,
+# so we accept it via cache variable or search common host locations manually.
+set(FLEXLEXER_INCLUDE_DIR "" CACHE PATH "Path to directory containing FlexLexer.h")
+if(NOT FLEXLEXER_INCLUDE_DIR OR NOT EXISTS "${FLEXLEXER_INCLUDE_DIR}/FlexLexer.h")
+    # Search common host locations
+    foreach(_flex_dir
+        /usr/include
+        /usr/local/include
+        /opt/homebrew/include
+        /Library/Developer/CommandLineTools/usr/include
+        /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include
+    )
+        if(EXISTS "${_flex_dir}/FlexLexer.h")
+            set(FLEXLEXER_INCLUDE_DIR "${_flex_dir}")
+            break()
+        endif()
+    endforeach()
+endif()
+if(FLEXLEXER_INCLUDE_DIR AND EXISTS "${FLEXLEXER_INCLUDE_DIR}/FlexLexer.h")
+    message(STATUS "Found FlexLexer.h in ${FLEXLEXER_INCLUDE_DIR}")
+    target_include_directories(verilator_bin SYSTEM PRIVATE "${FLEXLEXER_INCLUDE_DIR}")
+else()
+    message(WARNING "FlexLexer.h not found - build may fail. Install flex or set -DFLEXLEXER_INCLUDE_DIR=...")
+endif()
+
+#
+# C++ standard
+#
+target_compile_features(verilator_bin PRIVATE cxx_std_17)
+
+#
+# Compiler flags
+#
+target_compile_options(verilator_bin PRIVATE
+    -O3
+    -msimd128
+    -Wno-unused-parameter
+    -Wno-shadow
+    -Wno-suggest-override
+    -Wno-char-subscripts
+    -Wno-format
+    -Wno-implicit-fallthrough
+)
+
+#
+# Emscripten-specific link flags
+#
+if(EMSCRIPTEN)
+    set(EMSCRIPTEN_LINK_FLAGS
+        "-O3"
+        "-msimd128"
+        "-sWASM=1"
+        "-sMODULARIZE=1"
+        "-sEXPORT_NAME=createVerilatorModule"
+        "-sALLOW_MEMORY_GROWTH=1"
+        "-sFORCE_FILESYSTEM=1"
+        "-sEXPORTED_RUNTIME_METHODS=[\"FS\",\"callMain\",\"MEMFS\"]"
+        "-sINVOKE_RUN=0"
+        "-sEXIT_RUNTIME=0"
+        "-sINITIAL_MEMORY=268435456"
+        "-sSTACK_SIZE=8388608"
+        # Preload Verilator's include directory into the virtual filesystem
+        "--preload-file" "${VERILATOR_ROOT}/include@/verilator/include"
+    )
+    target_link_options(verilator_bin PRIVATE ${EMSCRIPTEN_LINK_FLAGS})
+
+    # Emscripten produces .js + .wasm (+ .data for preloaded files)
+    set_target_properties(verilator_bin PROPERTIES SUFFIX ".js")
+endif()
+
+#
+# Threading: Emscripten doesn't support pthreads by default,
+# and Verilator's main binary doesn't strictly need it.
+# For native builds, link threads.
+#
+if(NOT EMSCRIPTEN)
+    find_package(Threads REQUIRED)
+    target_link_libraries(verilator_bin PRIVATE Threads::Threads)
+endif()

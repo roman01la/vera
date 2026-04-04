@@ -1,0 +1,135 @@
+/**
+ * Clang Sub-Worker
+ *
+ * A lightweight worker that loads a single llvm-box instance and compiles
+ * one .cpp file at a time. Multiple instances of this worker run in parallel
+ * to speed up compilation.
+ *
+ * Messages IN:
+ *   { type: 'init', origin: string }  — load llvm-box and filesystem
+ *   { type: 'compile', id: string, cppPath: string, objPath: string, flags: string[], fileContents: Record<string, string|Uint8Array> }
+ *
+ * Messages OUT:
+ *   { type: 'ready' }
+ *   { type: 'compiled', id: string }
+ *   { type: 'error', id: string, message: string, details?: string }
+ */
+
+/// <reference lib="webworker" />
+declare const self: DedicatedWorkerGlobalScope
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let emFS: any = null
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let clangTool: any = null
+let ready = false
+
+self.onmessage = async (e: MessageEvent) => {
+  const msg = e.data
+
+  switch (msg.type) {
+    case 'init': {
+      try {
+        const origin = msg.origin as string
+
+        // Load Emception modules
+        const [FileSystemModule, LlvmBoxModule] = await Promise.all([
+          import(/* @vite-ignore */ `${origin}/emception/FileSystem.mjs`),
+          import(/* @vite-ignore */ `${origin}/emception/LlvmBoxProcess.mjs`),
+        ])
+
+        // Create filesystem
+        emFS = await new FileSystemModule.default()
+
+        // Set up lazy packs
+        const packUrls: Record<string, string> = {
+          emscripten: `${origin}/emception/packages/emscripten.pack`,
+          wasm: `${origin}/emception/packages/wasm.pack`,
+        }
+        emFS.mkdirTree('/lazy')
+        for (const [name, url] of Object.entries(packUrls)) {
+          emFS.cachedLazyFolder(`/lazy/${name}`, url, 0o777, `/lazy/${name}`)
+        }
+        emFS.symlink('/lazy/emscripten', '/emscripten')
+        emFS.symlink('/lazy/wasm', '/wasm')
+
+        // Preload wasm pack (has llvm-box.wasm)
+        await emFS.preloadLazy('/lazy/wasm')
+
+        // Load optimized sysroot libs
+        const libNames = ['libc.a', 'libc++.a', 'libc++abi.a', 'libcompiler_rt.a', 'libdlmalloc.a']
+        try { emFS.mkdirTree('/opt/sysroot-lib') } catch { /* exists */ }
+        await Promise.all(libNames.map(async (name: string) => {
+          try {
+            const resp = await fetch(`${origin}/wasm/sysroot-lib/${name}`)
+            if (resp.ok) emFS.writeFile(`/opt/sysroot-lib/${name}`, new Uint8Array(await resp.arrayBuffer()))
+          } catch { /* non-fatal */ }
+        }))
+
+        // Create llvm-box instance
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        clangTool = await new LlvmBoxModule.default({
+          FS: emFS.FS,
+          onrunprocess: () => ({ returncode: 1, stdout: '', stderr: 'Not supported' }),
+        })
+
+        // Write tool stubs
+        emFS.mkdirTree('/usr/bin')
+        for (const tool of ['/usr/bin/clang', '/usr/bin/clang++', '/usr/bin/wasm-ld', '/usr/bin/lld']) {
+          emFS.writeFile(tool, '')
+        }
+
+        ready = true
+        self.postMessage({ type: 'ready' })
+      } catch (err) {
+        self.postMessage({ type: 'error', id: 'init', message: String(err) })
+      }
+      break
+    }
+
+    case 'compile': {
+      if (!ready || !clangTool || !emFS) {
+        self.postMessage({ type: 'error', id: msg.id, message: 'Not initialized' })
+        break
+      }
+
+      try {
+        // Write source files to this worker's filesystem
+        const fileContents = msg.fileContents as Record<string, string | Uint8Array>
+        for (const [path, content] of Object.entries(fileContents)) {
+          const dir = path.substring(0, path.lastIndexOf('/'))
+          try { emFS.mkdirTree(dir) } catch { /* exists */ }
+          emFS.writeFile(path, content)
+        }
+
+        // Compile
+        const result = clangTool.exec(
+          ['/usr/bin/clang++', ...msg.flags, '-c', msg.cppPath, '-o', msg.objPath],
+          { cwd: '/working' },
+        )
+
+        if (result.returncode !== 0) {
+          self.postMessage({
+            type: 'error',
+            id: msg.id,
+            message: `Compilation failed for ${msg.cppPath}`,
+            details: result.stderr || result.stdout,
+          })
+        } else {
+          // Read the .o file and send it back
+          const objData = emFS.readFile(msg.objPath) as Uint8Array
+          const buffer = objData.buffer.slice(objData.byteOffset, objData.byteOffset + objData.byteLength)
+          self.postMessage(
+            { type: 'compiled', id: msg.id, objData: buffer },
+            [buffer],
+          )
+        }
+      } catch (err) {
+        self.postMessage({ type: 'error', id: msg.id, message: String(err) })
+      }
+      break
+    }
+  }
+}
+
+export {}

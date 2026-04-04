@@ -1,0 +1,3 @@
+[submodule "vendor/verilator"]
+	path = vendor/verilator
+	url = https://github.com/verilator/verilator.git
