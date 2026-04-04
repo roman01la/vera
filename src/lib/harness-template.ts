@@ -94,7 +94,7 @@ static bool vcd_header_written = false;
 ${signals.map((sig) => `static uint64_t prev_${sig.name} = ~0ULL;`).join('\n')}
 
 // Pre-allocated VCD ring buffer — no std::string, no reallocation
-#define VCD_BUF_SIZE (64 * 1024 * 1024)  // 64MB fixed buffer
+#define VCD_BUF_SIZE (256 * 1024 * 1024)  // 256MB fixed buffer
 static char* vcd_buf = nullptr;
 static uint32_t vcd_pos = 0;
 static uint32_t vcd_capacity = 0;
