@@ -82,7 +82,7 @@ async function initModule(): Promise<void> {
 async function verilate(
   files: Array<{ path: string; content: string }>,
   topModule?: string,
-  mode: 'debug' | 'release' = 'debug',
+  _mode: 'debug' | 'release' = 'debug',
 ): Promise<void> {
   if (!createVerilatorModule) {
     self.postMessage({ type: 'error', message: 'Verilator module not loaded' })
@@ -129,7 +129,8 @@ async function verilate(
     '--Mdir', '/work/obj',            // Output directory
     '-Wall',                          // Enable all warnings
     '--no-timing',                    // Disable timing (simpler output)
-    ...(mode === 'debug' ? ['--trace'] : []),  // VCD tracing only in debug mode
+    // No --trace flag: we use a manual VCD writer in the harness instead of
+    // VerilatedVcdC, avoiding file I/O and trace infrastructure dependencies.
     '--exe',                          // We'll provide our own main
     ...inputPaths,
   ]

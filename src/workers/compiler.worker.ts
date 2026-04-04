@@ -680,7 +680,6 @@ async function compile(files: CppFile[], extraFlags?: string[], mode: 'debug' | 
     if (!usingStub) {
       // Direct clang + wasm-ld compilation (no emcc/Python needed).
       // Uses -fwasm-exceptions for native WASM exception handling.
-      const isDebug = mode === 'debug'
       postProgress('compile', `Compiling (${mode} mode)...`)
 
       const cppFiles = files.filter(f => f.path.endsWith('.cpp') || f.path.endsWith('.cc'))
@@ -704,7 +703,7 @@ async function compile(files: CppFile[], extraFlags?: string[], mode: 'debug' | 
         '-I/working',
         '-DVL_IGNORE_UNKNOWN_ARCH',
         '-DVERILATOR',
-        `-DVM_TRACE=${isDebug ? 1 : 0}`,
+        // No VM_TRACE — manual VCD writer in harness, no VerilatedVcdC dependency
         '-DVL_THREADED=0',
         '-D__EMSCRIPTEN__',
         '-D_LIBCPP_ABI_VERSION=2',

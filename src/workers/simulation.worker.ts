@@ -836,18 +836,26 @@ self.onmessage = async (e: MessageEvent) => {
           self.postMessage({ type: 'vcd-data', data: '' })
           break
         }
-        const memBuf = getMemoryBuffer()
-        if (!memBuf) {
-          self.postMessage({ type: 'vcd-data', data: '' })
-          break
-        }
         const lenPtr = allocBuffer(4)
         const dataPtr = callExport('sim_get_vcd_data', lenPtr)
-        const view = new DataView(memBuf)
-        const len = view.getUint32(lenPtr, true)
-        const data = len > 0 ? readString(dataPtr, len) : ''
+        // ALL memory reads must use a fresh buffer reference — WASM may have grown
+        // memory during the call, detaching any previously held ArrayBuffer.
+        const buf1 = getMemoryBuffer()
+        if (!buf1) { self.postMessage({ type: 'vcd-data', data: '' }); break }
+        const len = new DataView(buf1).getUint32(lenPtr, true)
+        self.postMessage({ type: 'display', text: `[vcd] ptr=${dataPtr} len=${len} bufSize=${buf1.byteLength}` })
+        if (len > 0 && dataPtr > 0) {
+          const buf2 = getMemoryBuffer()!
+          const bytes = new Uint8Array(buf2, dataPtr, Math.min(len, buf2.byteLength - dataPtr))
+          let data = new TextDecoder().decode(bytes)
+          // Strip any leading garbage before the VCD header
+          const headerIdx = data.indexOf('$timescale')
+          if (headerIdx > 0) data = data.substring(headerIdx)
+          self.postMessage({ type: 'vcd-data', data })
+        } else {
+          self.postMessage({ type: 'vcd-data', data: '' })
+        }
         freeBuffer(lenPtr)
-        self.postMessage({ type: 'vcd-data', data })
         break
       }
 

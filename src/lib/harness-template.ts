@@ -140,16 +140,23 @@ ${signals.map((sig, i) => {
 SIM_EXPORT
 void sim_enable_trace(bool enable) {
     tracing_enabled = enable;
-    if (enable && !vcd_header_written) {
+    if (enable) {
         vcd_buffer.clear();
+        vcd_header_written = false;
 ${signals.map((sig) => `        prev_${sig.name} = ~0ULL;`).join('\n')}
     }
 }
 
 SIM_EXPORT
-const char* sim_get_vcd_data(uint32_t* len) {
-    *len = static_cast<uint32_t>(vcd_buffer.size());
-    return vcd_buffer.c_str();
+uint32_t sim_get_vcd_data(uint32_t* len) {
+    uint32_t size = static_cast<uint32_t>(vcd_buffer.size());
+    *len = size;
+    if (size == 0) return 0;
+    // Copy to a malloc'd buffer that JS can read reliably
+    char* buf = (char*)malloc(size);
+    if (!buf) { *len = 0; return 0; }
+    memcpy(buf, vcd_buffer.data(), size);
+    return reinterpret_cast<uint32_t>(buf);
 }
 `
 
