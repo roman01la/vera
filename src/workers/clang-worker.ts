@@ -94,11 +94,19 @@ self.onmessage = async (e: MessageEvent) => {
           } catch { /* non-fatal */ }
         }))
 
+        // Pre-fetch LLVM 19 WASM binary (matches the emsdk 5.0.5 .mjs glue)
+        let wasmBinary: Uint8Array | undefined
+        try {
+          const resp = await fetch(`${origin}/wasm/llvm-box.wasm`)
+          if (resp.ok) wasmBinary = new Uint8Array(await resp.arrayBuffer())
+        } catch { /* fall back to pack version */ }
+
         // Create llvm-box instance
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         clangTool = await new LlvmBoxModule.default({
           FS: emFS.FS,
           onrunprocess: () => ({ returncode: 1, stdout: '', stderr: 'Not supported' }),
+          ...(wasmBinary ? { wasmBinary } : {}),
         })
 
         // Write tool stubs
