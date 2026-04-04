@@ -69,13 +69,15 @@ let signalCount = 0
 // invoke_XYZ(funcIndex, ...args) calls the function at wasmTable[funcIndex]
 // and catches any exceptions (longjmp).
 
-// Cached table reference — set once after instantiation, avoids exports lookup per call
+// Cached references — set once after instantiation, avoids property lookups in hot loop
 let wasmTable: WebAssembly.Table | null = null
+const cachedFns = new Map<string, Function>()
 
 function cacheWasmTable(): void {
   if (!wasmInstance) return
   wasmTable = (wasmInstance.exports.__indirect_function_table ||
                wasmInstance.exports.table) as WebAssembly.Table | undefined || null
+  cachedFns.clear()
 }
 
 // Emscripten exception state — shared between invoke_* and __cxa_* functions
@@ -170,11 +172,21 @@ function makeInvoke(numArgs: number): (...args: number[]) => number {
  * Resolve an export name. Emscripten may prefix with underscore.
  */
 function getExport<T>(name: string): T | undefined {
+  // Check cache first — avoids property lookup on wasmInstance.exports
+  const cached = cachedFns.get(name)
+  if (cached) return cached as T
   if (!simExports) return undefined
   const exports = simExports as unknown as Record<string, unknown>
   const direct = exports[name] as T | undefined
-  if (direct !== undefined) return direct
-  return exports[`_${name}`] as T | undefined
+  if (direct !== undefined && typeof direct === 'function') {
+    cachedFns.set(name, direct as Function)
+    return direct
+  }
+  const prefixed = exports[`_${name}`] as T | undefined
+  if (prefixed !== undefined && typeof prefixed === 'function') {
+    cachedFns.set(name, prefixed as Function)
+  }
+  return prefixed
 }
 
 function callExport(name: string, ...args: number[]): number {
@@ -566,20 +578,24 @@ async function runLoop(maxCycles?: number): Promise<void> {
   const UPDATE_INTERVAL_MS = 16 // ~60 fps
   const CYCLES_PER_BATCH = 1000
 
+  // Cache hot-loop function references — avoids getExport/callExport overhead
+  const evalFn = getExport<() => number>('sim_eval')!
+  const isFinishedFn = getExport<() => number>('sim_is_finished')!
+
   let lastUpdate = performance.now()
   let totalCycles = 0
 
   while (running && !paused) {
     // Run a batch of cycles (2 evals per cycle: rising + falling edge)
     for (let i = 0; i < CYCLES_PER_BATCH * 2; i++) {
-      const ok = callExport('sim_eval')
-      if (!ok || callExport('sim_is_finished')) {
+      const ok = evalFn()
+      if (!ok || isFinishedFn()) {
         running = false
         postStateUpdate()
         self.postMessage({ type: 'finished' })
         return
       }
-      if (i % 2 === 1) totalCycles++ // count full cycles (after falling edge)
+      if (i % 2 === 1) totalCycles++
       if (maxCycles !== undefined && totalCycles >= maxCycles) {
         running = false
         postStateUpdate()
