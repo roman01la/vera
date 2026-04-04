@@ -54,8 +54,19 @@ self.onmessage = async (e: MessageEvent) => {
         emFS.symlink('/lazy/wasm', '/wasm')
 
         // Preload packs
-        await emFS.preloadLazy('/lazy/wasm')       // has llvm-box.wasm
+        await emFS.preloadLazy('/lazy/wasm')       // has default llvm-box.wasm
         await emFS.preloadLazy('/lazy/emscripten')  // has sysroot headers + libs
+
+        // Override with LLVM 19 binaries (no invoke_* wrappers)
+        for (const name of ['llvm-box.wasm', 'binaryen-box.wasm']) {
+          try {
+            const resp = await fetch(`${origin}/wasm/${name}`)
+            if (resp.ok) {
+              const data = new Uint8Array(await resp.arrayBuffer())
+              emFS.writeFile(`/lazy/wasm/${name}`, data)
+            }
+          } catch { /* fall back to pack version */ }
+        }
 
         // Load Verilator headers
         try {
