@@ -90,34 +90,64 @@ export function generateHarness(options: HarnessOptions): string {
   const tracingGlobals = enableTracing
     ? `
 static bool tracing_enabled = false;
-static std::string vcd_buffer;
 static bool vcd_header_written = false;
 ${signals.map((sig) => `static uint64_t prev_${sig.name} = ~0ULL;`).join('\n')}
 
+// Pre-allocated VCD ring buffer — no std::string, no reallocation
+#define VCD_BUF_SIZE (64 * 1024 * 1024)  // 64MB fixed buffer
+static char* vcd_buf = nullptr;
+static uint32_t vcd_pos = 0;
+static uint32_t vcd_capacity = 0;
+
+static void vcd_ensure_buf() {
+    if (!vcd_buf) {
+        vcd_buf = (char*)malloc(VCD_BUF_SIZE);
+        vcd_capacity = vcd_buf ? VCD_BUF_SIZE : 0;
+        vcd_pos = 0;
+    }
+}
+
+static inline void vcd_putc(char c) {
+    if (vcd_pos < vcd_capacity) vcd_buf[vcd_pos++] = c;
+}
+
+static inline void vcd_puts(const char* s) {
+    while (*s && vcd_pos < vcd_capacity) vcd_buf[vcd_pos++] = *s++;
+}
+
+static void vcd_putu(uint64_t v) {
+    char tmp[24];
+    int len = 0;
+    if (v == 0) { vcd_putc('0'); return; }
+    while (v > 0) { tmp[len++] = '0' + (v % 10); v /= 10; }
+    for (int i = len - 1; i >= 0; i--) vcd_putc(tmp[i]);
+}
+
 static void vcd_write_header() {
-    vcd_buffer.clear();
-    vcd_buffer += "$timescale 1ns $end\\n";
-    vcd_buffer += "$scope module top $end\\n";
+    vcd_ensure_buf();
+    vcd_pos = 0;
+    vcd_puts("$timescale 1ns $end\\n");
+    vcd_puts("$scope module top $end\\n");
 ${signals.map((sig, i) => {
   const id = vcdId(i)
-  return `    vcd_buffer += "$var wire ${sig.width} ${id} ${sig.name} $end\\n";`
+  return `    vcd_puts("$var wire ${sig.width} ${id} ${sig.name} $end\\n");`
 }).join('\n')}
-    vcd_buffer += "$upscope $end\\n";
-    vcd_buffer += "$enddefinitions $end\\n";
+    vcd_puts("$upscope $end\\n");
+    vcd_puts("$enddefinitions $end\\n");
     vcd_header_written = true;
 }
 
 static void vcd_dump_signals() {
-    if (!top) return;
-    char buf[128];
-    snprintf(buf, sizeof(buf), "#%llu\\n", (unsigned long long)sim_time);
-    vcd_buffer += buf;
+    if (!top || vcd_pos >= vcd_capacity - 256) return;  // Leave margin
+    vcd_putc('#');
+    vcd_putu(sim_time);
+    vcd_putc('\\n');
 ${signals.map((sig, i) => {
   const id = vcdId(i)
   if (sig.width === 1) {
-    return `    { uint64_t v = top->${sig.name}; if (v != prev_${sig.name}) { vcd_buffer += (v ? '1' : '0'); vcd_buffer += '${id}'; vcd_buffer += '\\n'; prev_${sig.name} = v; } }`
+    return `    { uint64_t v = top->${sig.name}; if (v != prev_${sig.name}) { vcd_putc(v ? '1' : '0'); vcd_putc('${id}'); vcd_putc('\\n'); prev_${sig.name} = v; } }`
   } else {
-    return `    { uint64_t v = top->${sig.name}; if (v != prev_${sig.name}) { vcd_buffer += "b"; for (int b = ${sig.width - 1}; b >= 0; b--) vcd_buffer += ((v >> b) & 1) ? '1' : '0'; vcd_buffer += " ${id}\\n"; prev_${sig.name} = v; } }`
+    return `    { uint64_t v = top->${sig.name}; if (v != prev_${sig.name}) { vcd_putc('b'); for (int b = ${sig.width - 1}; b >= 0; b--) vcd_putc(((v >> b) & 1) ? '1' : '0'); vcd_putc(' '); vcd_putc('${id}'); vcd_putc('\\n'); prev_${sig.name} = v; } }`
   }
 }).join('\n')}
 }
@@ -141,7 +171,6 @@ SIM_EXPORT
 void sim_enable_trace(bool enable) {
     tracing_enabled = enable;
     if (enable) {
-        vcd_buffer.clear();
         vcd_header_written = false;
 ${signals.map((sig) => `        prev_${sig.name} = ~0ULL;`).join('\n')}
     }
@@ -149,14 +178,9 @@ ${signals.map((sig) => `        prev_${sig.name} = ~0ULL;`).join('\n')}
 
 SIM_EXPORT
 uint32_t sim_get_vcd_data(uint32_t* len) {
-    uint32_t size = static_cast<uint32_t>(vcd_buffer.size());
-    *len = size;
-    if (size == 0) return 0;
-    // Copy to a malloc'd buffer that JS can read reliably
-    char* buf = (char*)malloc(size);
-    if (!buf) { *len = 0; return 0; }
-    memcpy(buf, vcd_buffer.data(), size);
-    return reinterpret_cast<uint32_t>(buf);
+    if (!vcd_buf || vcd_pos == 0) { *len = 0; return 0; }
+    *len = vcd_pos;
+    return reinterpret_cast<uint32_t>(vcd_buf);
 }
 `
 
