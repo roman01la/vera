@@ -1,40 +1,66 @@
 // Cloudflare Worker for Vera
-// - Serves .pack requests from R2 with Content-Encoding: br
-// - COEP/COOP headers set via _headers file on static assets
+// Serves .pack files from R2, reassembles split chunks for emscripten.pack
 
 interface Env {
   ASSETS: Fetcher
   R2: R2Bucket
 }
 
+const PACK_HEADERS = {
+  'Content-Type': 'application/octet-stream',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Embedder-Policy': 'require-corp',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'Cache-Control': 'public, max-age=31536000, immutable',
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url)
 
-    // Serve .pack requests from R2 (brotli-compressed, browser decompresses)
     if (url.pathname.endsWith('.pack') && !url.pathname.endsWith('.pack.br')) {
-      const key = 'packages/' + url.pathname.split('/').pop() + '.br'
-      try {
-        const obj = await env.R2.get(key)
-        if (obj) {
-          return new Response(obj.body, {
-            headers: {
-              'Content-Type': 'application/octet-stream',
-              'Content-Encoding': 'br',
-              'Cross-Origin-Opener-Policy': 'same-origin',
-              'Cross-Origin-Embedder-Policy': 'require-corp',
-              'Cross-Origin-Resource-Policy': 'same-origin',
-              'Cache-Control': 'public, max-age=31536000, immutable',
-            },
-          })
-        }
-        return new Response(`R2 object not found: ${key}`, { status: 404 })
-      } catch (e) {
-        return new Response(`R2 error: ${e}`, { status: 500 })
+      const filename = url.pathname.split('/').pop()!
+
+      // Try single file first (wasm.pack, cpython.pack)
+      const obj = await env.R2.get('packages/' + filename)
+      if (obj) {
+        return new Response(obj.body, { headers: PACK_HEADERS })
       }
+
+      // Try reassembling chunks (emscripten.pack → emscripten.pack.part.aa + ab + ac + ad)
+      const chunks: ReadableStream[] = []
+      for (const suffix of ['aa', 'ab', 'ac', 'ad', 'ae', 'af']) {
+        const chunk = await env.R2.get(`packages/${filename}.part.${suffix}`)
+        if (!chunk) break
+        chunks.push(chunk.body)
+      }
+
+      if (chunks.length > 0) {
+        // Concatenate all chunk streams into one response
+        let chunkIdx = 0
+        let reader: ReadableStreamDefaultReader | null = null
+        const merged = new ReadableStream({
+          async pull(controller) {
+            while (chunkIdx < chunks.length) {
+              if (!reader) reader = chunks[chunkIdx].getReader()
+              const { done, value } = await reader.read()
+              if (done) {
+                reader = null
+                chunkIdx++
+                continue
+              }
+              controller.enqueue(value)
+              return
+            }
+            controller.close()
+          },
+        })
+        return new Response(merged, { headers: PACK_HEADERS })
+      }
+
+      return new Response('Not found', { status: 404 })
     }
 
-    // Everything else: serve from static assets
     return env.ASSETS.fetch(request)
   },
 }
