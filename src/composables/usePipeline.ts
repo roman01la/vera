@@ -102,15 +102,13 @@ export function usePipeline() {
     // Eagerly preload all WASM modules and workers on startup
     pipeline.initSimulation()
 
-    // Prewarm: initialize tools and compile a tiny module to warm up V8 JIT
+    // Prewarm: initialize tools (skip compile to speed up cold start)
     store.compileStatus = 'warming'
     prewarming = true
     prewarmPromise = (async () => {
       try {
         await pipeline!.initVerilator()
         await pipeline!.initCompiler()
-        const warmupFiles = [{ path: 'w.v', content: 'module w(input clk, output reg o); always @(posedge clk) o <= ~o; endmodule\n' }]
-        await pipeline!.compileVerilog(warmupFiles, 'w', 'release')
       } catch { /* prewarm failure is non-fatal */ }
       prewarming = false
       store.compileStatus = 'idle'

@@ -126,6 +126,40 @@ uint64_t VL_MURMUR64_HASH(const char* key) VL_PURE {
     return h;
 }
 
+// ── Hot-path stubs (called every sim cycle — MUST be in WASM, not JS) ──
+
+// VlDeleter::deleteAll — called every eval cycle, no-op in single-threaded WASM
+void VlDeleter::deleteAll() VL_MT_SAFE {}
+
+// endOfEval is called after every eval cycle in Verilated generated code
+void Verilated::endOfEval(VerilatedEvalMsgQueue*) VL_MT_SAFE {}
+
+// stackCheck — monitors stack depth, no-op in WASM (stack overflow traps natively)
+void Verilated::stackCheck(uint64_t) VL_MT_SAFE {}
+
+// overWidthError — diagnostic for signal width mismatches (declared noreturn)
+void Verilated::overWidthError(const char* sigName) VL_MT_SAFE {
+    vl_fatal(__FILE__, __LINE__, "", sigName);
+    __builtin_unreachable();
+}
+
+// ── VerilatedContext methods ─────────────────────────────────────
+
+void VerilatedContext::timeunit(int) VL_MT_SAFE {}
+void VerilatedContext::executingFinal(bool) VL_MT_SAFE {}
+
+VerilatedContext::Serialized::Serialized() {}
+
+// ── VerilatedModel methods ──────────────────────────────────────
+
+std::unique_ptr<VerilatedTraceConfig> VerilatedModel::traceConfig() const { return nullptr; }
+
+// ── OS stubs ────────────────────────────────────────────────────
+
+namespace VlOs {
+    unsigned getProcessDefaultParallelism() { return 1; }
+}
+
 // ── Thread pool stub ─────────────────────────────────────────────
 
 extern "C" {

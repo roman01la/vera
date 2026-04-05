@@ -28,6 +28,7 @@ interface SimExports {
   sim_is_finished: () => number
   sim_enable_trace: (enable: number) => void
   sim_get_vcd_data: (lenPtr: number) => number
+  sim_run_cycles?: (n: number) => number  // Batch run in WASM — no JS crossing
   // Emscripten helpers
   malloc?: (size: number) => number
   free?: (ptr: number) => void
@@ -44,6 +45,7 @@ interface SimExports {
   _sim_is_finished: () => number
   _sim_enable_trace: (enable: number) => void
   _sim_get_vcd_data: (lenPtr: number) => number
+  _sim_run_cycles?: (n: number) => number
   _malloc?: (size: number) => number
   _free?: (ptr: number) => void
 }
@@ -278,7 +280,8 @@ function readSignalValues(): Array<{ index: number; value: string }> {
  * Post a state update to the main thread.
  */
 function postStateUpdate(): void {
-  const cycleCount = callExport('sim_get_cycle_count')
+  const raw = callExport('sim_get_cycle_count')
+  const cycleCount = (typeof raw === 'number') ? raw >>> 0 : raw
   const signals = readSignalValues()
   self.postMessage({ type: 'state', cycleCount, signals })
 }
@@ -569,34 +572,42 @@ function buildEmscriptenImports(
   }
 }
 
+// Pause flag — shared with main thread via postMessage.
+// Main thread calls Atomics.store(pauseFlag, 0, 1) to signal pause.
+// The synchronous runLoop checks Atomics.load(pauseFlag, 0) each batch.
+const pauseFlag = new Int32Array(new SharedArrayBuffer(4))
+// Send the SAB to the main thread so it can set the flag directly
+self.postMessage({ type: 'pause-flag', buffer: pauseFlag.buffer })
+
 // ── Run loop ───────────────────────────────────────────────────────
 
-async function runLoop(maxCycles?: number): Promise<void> {
+function runLoop(maxCycles?: number): void {
   running = true
   paused = false
+  Atomics.store(pauseFlag, 0, 0)
 
-  const UPDATE_INTERVAL_MS = 16 // ~60 fps
-  const CYCLES_PER_BATCH = 1000
+  const UPDATE_INTERVAL_MS = 250
+  const CYCLES_PER_BATCH = 5_000_000
 
-  // Cache hot-loop function references — avoids getExport/callExport overhead
+  const runCyclesFn = getExport<(n: number) => number>('sim_run_cycles')
   const evalFn = getExport<() => number>('sim_eval')!
   const isFinishedFn = getExport<() => number>('sim_is_finished')!
+  const getSignalValueFn = getExport<(i: number) => number>('sim_get_signal_value')
 
   let lastUpdate = performance.now()
   let totalCycles = 0
 
-  while (running && !paused) {
-    // Run a batch of cycles (2 evals per cycle: rising + falling edge)
-    for (let i = 0; i < CYCLES_PER_BATCH * 2; i++) {
-      const ok = evalFn()
-      if (!ok || isFinishedFn()) {
-        running = false
-        postStateUpdate()
-        self.postMessage({ type: 'finished' })
-        return
-      }
-      if (i % 2 === 1) totalCycles++
-      if (maxCycles !== undefined && totalCycles >= maxCycles) {
+  while (running) {
+    // Check pause flag (set by onmessage handler via Atomics.store)
+    if (Atomics.load(pauseFlag, 0) !== 0) {
+      paused = true
+      break
+    }
+
+    let batchCycles = CYCLES_PER_BATCH
+    if (maxCycles !== undefined) {
+      batchCycles = Math.min(batchCycles, maxCycles - totalCycles)
+      if (batchCycles <= 0) {
         running = false
         postStateUpdate()
         self.postMessage({ type: 'finished' })
@@ -604,13 +615,40 @@ async function runLoop(maxCycles?: number): Promise<void> {
       }
     }
 
-    // Post state update if enough time has passed
+    if (runCyclesFn) {
+      const ran = runCyclesFn(batchCycles)
+      totalCycles += ran
+      if (ran < batchCycles) {
+        running = false
+        postStateUpdate()
+        self.postMessage({ type: 'finished' })
+        return
+      }
+    } else {
+      const evals = batchCycles * 2
+      for (let i = 0; i < evals; i++) {
+        evalFn()
+      }
+      totalCycles += batchCycles
+      if (isFinishedFn()) {
+        running = false
+        postStateUpdate()
+        self.postMessage({ type: 'finished' })
+        return
+      }
+    }
+
     const now = performance.now()
     if (now - lastUpdate >= UPDATE_INTERVAL_MS) {
-      postStateUpdate()
+      const cycleCount = totalCycles
+      const signals: Array<{ index: number; value: string }> = []
+      if (getSignalValueFn) {
+        for (let i = 0; i < signalCount; i++) {
+          signals.push({ index: i, value: getSignalValueFn(i).toString() })
+        }
+      }
+      self.postMessage({ type: 'state', cycleCount, signals })
       lastUpdate = now
-      // Yield to allow incoming messages (pause, etc.)
-      await new Promise<void>((resolve) => setTimeout(resolve, 0))
     }
   }
 
@@ -800,6 +838,7 @@ self.onmessage = async (e: MessageEvent) => {
       case 'pause': {
         paused = true
         running = false
+        Atomics.store(pauseFlag, 0, 1)  // Signal SAB-based loop to stop
         break
       }
 
@@ -872,6 +911,58 @@ self.onmessage = async (e: MessageEvent) => {
           self.postMessage({ type: 'vcd-data', data: '' })
         }
         freeBuffer(lenPtr)
+        break
+      }
+
+      case 'bench': {
+        if (!simExports) {
+          self.postMessage({ type: 'error', message: 'No simulation loaded' })
+          break
+        }
+        const benchN = msg.n ?? 1_000_000
+        const benchFn = getExport<(n: number) => number>('sim_bench_eval')
+        const runCycFn = getExport<(n: number) => number>('sim_run_cycles')
+        const evalFn2 = getExport<() => number>('sim_eval')!
+        const getCycleFn = getExport<() => number>('sim_get_cycle_count')
+        const getSigFn = getExport<(i: number) => number>('sim_get_signal_value')
+        const isFinFn = getExport<() => number>('sim_is_finished')
+
+        const mhz = (n: number, ms: number) => (n / ms / 1000).toFixed(1)
+
+        // 1. Bare eval
+        const t0 = performance.now()
+        if (benchFn) benchFn(benchN)
+        const t1 = performance.now()
+
+        // 2. sim_run_cycles (single call)
+        if (runCycFn) runCycFn(benchN)
+        const t2 = performance.now()
+
+        // 3. Full loop with Atomics.load + state updates (matches real run loop)
+        const batchSize = 5_000_000
+        const sabFlag = new Int32Array(new SharedArrayBuffer(4))
+        Atomics.store(sabFlag, 0, 0)
+        const t3 = performance.now()
+        {
+          let rem = benchN
+          let updates = 0
+          while (rem > 0) {
+            if (Atomics.load(sabFlag, 0) !== 0) break
+            const batch = Math.min(batchSize, rem)
+            if (runCycFn) runCycFn(batch)
+            rem -= batch
+            // Simulate state update
+            if (getSigFn) for (let s = 0; s < signalCount; s++) getSigFn(s)
+            updates++
+          }
+        }
+        const t4 = performance.now()
+
+        self.postMessage({ type: 'display', text: `[bench] n=${benchN}` })
+        self.postMessage({ type: 'display', text: `  bare eval:       ${(t1-t0).toFixed(1)}ms  (${mhz(benchN, t1-t0)} MHz)` })
+        self.postMessage({ type: 'display', text: `  sim_run_cycles:  ${(t2-t1).toFixed(1)}ms  (${mhz(benchN, t2-t1)} MHz)` })
+        self.postMessage({ type: 'display', text: `  full loop:       ${(t4-t3).toFixed(1)}ms  (${mhz(benchN, t4-t3)} MHz)` })
+        self.postMessage({ type: 'bench-done' })
         break
       }
 

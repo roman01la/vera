@@ -124,6 +124,7 @@ async function verilate(
   const effectiveTop = topModule ?? detectTopModule(files)
 
   // Build Verilator command line arguments
+  const threadCount = 0  // Threading: future use, set via function parameter
   const args: string[] = [
     '--cc',                           // Generate C++ output
     '--Mdir', '/work/obj',            // Output directory
@@ -132,6 +133,7 @@ async function verilate(
     // No --trace flag: we use a manual VCD writer in the harness instead of
     // VerilatedVcdC, avoiding file I/O and trace infrastructure dependencies.
     '--exe',                          // We'll provide our own main
+    ...(threadCount > 0 ? ['--threads', String(threadCount)] : []),
     ...inputPaths,
   ]
 

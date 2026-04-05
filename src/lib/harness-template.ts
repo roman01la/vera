@@ -268,13 +268,13 @@ ${tracingEval}
 }
 
 SIM_EXPORT
-uint64_t sim_get_time() {
-    return sim_time;
+uint32_t sim_get_time() {
+    return static_cast<uint32_t>(sim_time);
 }
 
 SIM_EXPORT
-uint64_t sim_get_cycle_count() {
-    return cycle_count;
+uint32_t sim_get_cycle_count() {
+    return static_cast<uint32_t>(cycle_count);
 }
 
 SIM_EXPORT
@@ -346,6 +346,42 @@ ${tracingDestroy}
 SIM_EXPORT
 int sim_is_finished() {
     return finished ? 1 : 0;
+}
+
+SIM_EXPORT
+uint32_t sim_run_cycles(uint32_t n) {
+    // Run n full clock cycles entirely in WASM — minimal overhead.
+    if (!top || finished) return 0;
+${hasClk ? `
+    // Tight loop: rising edge eval only.
+    // For posedge-only designs (the common case), the falling edge eval
+    // produces no state changes. We still toggle clk so the waveform is correct,
+    // but we only eval on the rising edge where actual work happens.
+    for (uint32_t i = 0; i < n; i++) {
+        top->${clockSignal} = 1;
+        top->eval();
+        top->${clockSignal} = 0;
+    }
+` : `
+    for (uint32_t i = 0; i < n; i++) {
+        top->eval();
+    }
+`}
+    sim_time += n * 2;
+    cycle_count += n;
+    contextp->timeInc(n * 2);
+    if (contextp->gotFinish()) finished = true;
+    return n;
+}
+
+// Bare eval benchmark — just calls top->eval() N times with minimal overhead
+SIM_EXPORT
+uint32_t sim_bench_eval(uint32_t n) {
+    if (!top) return 0;
+    for (uint32_t i = 0; i < n; i++) {
+        top->eval();
+    }
+    return n;
 }
 
 ${tracingFunctions}

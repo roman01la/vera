@@ -836,6 +836,8 @@ async function compile(files: CppFile[], extraFlags?: string[], mode: 'debug' | 
         '--export=sim_get_signal_info', '--export=sim_reset',
         '--export=sim_destroy', '--export=sim_is_finished',
         '--export=sim_enable_trace', '--export=sim_get_vcd_data',
+        '--export=sim_run_cycles',
+        '--export=sim_bench_eval',
       ]
 
       // Write optimized sysroot libs (built with -fwasm-exceptions) to a separate

@@ -33,6 +33,7 @@ export interface SimSignalInfo {
 
 export class SimulationRunner {
   private worker: Worker | null = null
+  private pauseFlag: Int32Array | null = null  // SAB shared with worker for pause signaling
   private pendingLoad: {
     resolve: (signals: SimSignalInfo[]) => void
     reject: (err: Error) => void
@@ -57,6 +58,9 @@ export class SimulationRunner {
 
   private initWorker(): void {
     this.worker = new SimulationWorker()
+    // Expose for profiling/benchmarking
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ;(self as any).__simWorker = this.worker
     this.worker.onmessage = (e: MessageEvent) => this.handleMessage(e.data)
     this.worker.onerror = (e: ErrorEvent) => {
       this.onError?.(`Worker error: ${e.message}`)
@@ -94,6 +98,12 @@ export class SimulationRunner {
 
       case 'finished': {
         this.onFinished?.()
+        break
+      }
+
+      case 'pause-flag': {
+        // Worker sends its SAB so we can signal pause directly via Atomics
+        this.pauseFlag = new Int32Array(msg.buffer as SharedArrayBuffer)
         break
       }
 
@@ -150,6 +160,11 @@ export class SimulationRunner {
    * Pause a running simulation.
    */
   pause(): void {
+    // Set pause flag via Atomics — worker checks this synchronously in the run loop
+    if (this.pauseFlag) {
+      Atomics.store(this.pauseFlag, 0, 1)
+    }
+    // Also send message for when the worker is idle (not in run loop)
     this.worker?.postMessage({ type: 'pause' })
   }
 
