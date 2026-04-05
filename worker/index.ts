@@ -24,6 +24,17 @@ export default {
     const url = new URL(request.url)
 
     // Serve large WASM files from R2 (>25MB, can't be in Workers assets)
+    // /wasm/llvm-box.wasm is fetched by clang sub-workers — maps to emception/llvm/llvm-box.wasm in R2
+    if (url.pathname === '/wasm/llvm-box.wasm') {
+      const obj = await env.R2.get('emception/llvm/llvm-box.wasm')
+      if (obj) {
+        return new Response(obj.body, {
+          headers: { ...PACK_HEADERS, 'Content-Type': 'application/wasm' },
+        })
+      }
+      return new Response('Not found', { status: 404 })
+    }
+
     if (url.pathname.match(/\/emception\/(llvm|binaryen)\/.*\.wasm$/)) {
       const key = url.pathname.replace(/^\//, '')
       const obj = await env.R2.get(key)
