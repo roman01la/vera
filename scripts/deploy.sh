@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEPLOY="$ROOT/deploy"
+R2_BUCKET="vera-assets"
 
 echo "=== Building Vera for production ==="
 cd "$ROOT"
@@ -26,7 +27,7 @@ cp public/wasm/sysroot-lib/*.a "$DEPLOY/wasm/sysroot-lib/" 2>/dev/null || true
 # Copy example files
 cp -r public/examples "$DEPLOY/examples"
 
-# Copy Emception JS/WASM modules (small files only — no .pack files)
+# Copy Emception JS/WASM modules (small files only — no .pack or large .wasm files)
 mkdir -p "$DEPLOY/emception/llvm" "$DEPLOY/emception/binaryen" "$DEPLOY/emception/brotli" \
          "$DEPLOY/emception/cpython" "$DEPLOY/emception/quicknode" "$DEPLOY/emception/wasm-package" \
          "$DEPLOY/emception/packages"
@@ -40,13 +41,43 @@ cp public/emception/quicknode/*.mjs "$DEPLOY/emception/quicknode/" 2>/dev/null |
 cp public/emception/wasm-package/*.mjs "$DEPLOY/emception/wasm-package/" 2>/dev/null || true
 cp public/emception/wasm-package/*.wasm "$DEPLOY/emception/wasm-package/" 2>/dev/null || true
 
-# Copy only .pack.br files (compressed, ~67MB total) — NOT the uncompressed .pack files
+# Copy only .pack.br files (compressed) — NOT the uncompressed .pack files
 cp public/emception/packages/*.pack.br "$DEPLOY/emception/packages/"
+
+# Remove files >25MB from deploy (Cloudflare Workers asset limit) — these go to R2
+echo "=== Removing large files from deploy (will upload to R2) ==="
+LARGE_FILES=()
+while IFS= read -r f; do
+  LARGE_FILES+=("$f")
+  echo "  Removing $(du -h "$f" | cut -f1) $(basename "$f")"
+  rm "$f"
+done < <(find "$DEPLOY" -type f -size +25M)
 
 echo "=== Deploy directory ready ==="
 du -sh "$DEPLOY"
 find "$DEPLOY" -type f | wc -l
 echo "files"
+
+echo ""
+echo "=== Uploading large files to R2 ==="
+# Upload WASM binaries to R2 (>25MB assets)
+for f in public/emception/llvm/llvm-box.wasm public/emception/binaryen/binaryen-box.wasm; do
+  if [ -f "$f" ]; then
+    key="${f#public/}"
+    echo "  Uploading $key ($(du -h "$f" | cut -f1))"
+    npx wrangler r2 object put "$R2_BUCKET/$key" --file "$f" --content-type "application/wasm" --remote
+  fi
+done
+
+# Upload pack files to R2 (served by the worker)
+for f in public/emception/packages/*.pack; do
+  if [ -f "$f" ] && [ ! -f "$f.br" ]; then
+    # Only upload uncompressed packs if no .br version exists
+    key="${f#public/}"
+    echo "  Uploading $key ($(du -h "$f" | cut -f1))"
+    npx wrangler r2 object put "$R2_BUCKET/$key" --file "$f" --content-type "application/octet-stream" --remote
+  fi
+done
 
 echo ""
 echo "=== Deploying to Cloudflare ==="
