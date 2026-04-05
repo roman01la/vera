@@ -778,7 +778,7 @@ async function compile(files: CppFile[], extraFlags?: string[], mode: 'debug' | 
         toCompile.push({ cppPath, objPath, baseName, contentHash })
       }
 
-      if (toCompile.length > 1 && clangWorkersReady && clangWorkers.length > 0) {
+      if (toCompile.length > 1 && clangWorkersReady && clangWorkers.length > 0 && !isThreaded) {
         // Parallel compilation using sub-workers
         postProgress('compile', `Compiling ${toCompile.length} files (${clangWorkers.length} parallel)...`)
 
