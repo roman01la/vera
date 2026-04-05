@@ -116,7 +116,7 @@ export function usePipeline() {
     })()
   }
 
-  async function compile(mode: 'debug' | 'release' = 'debug') {
+  async function compile(mode: 'debug' | 'release' = 'debug', threads: number = 0) {
     // Wait for prewarm to finish if still running
     if (prewarmPromise) {
       await prewarmPromise
@@ -146,12 +146,14 @@ export function usePipeline() {
 
       // Extract top module name from the active file
       const activeContent = store.files.get(activeFile) ?? ''
-      const topMatch = activeContent.match(/\bmodule\s+(\w+)/)
-      const topModule = topMatch ? topMatch[1] : undefined
+      // Find all module declarations — use the LAST one as top (it's typically the wrapper)
+      // Only match 'module' at start of line (not in comments)
+      const allModules = [...activeContent.matchAll(/^module\s+(\w+)/gm)]
+      const topModule = allModules.length > 0 ? allModules[allModules.length - 1][1] : undefined
 
       store.addConsoleMessage('info', `Compiling ${activeFile}${topModule ? ` (top: ${topModule})` : ''}`)
 
-      await pipeline!.compileVerilog(verilogFiles, topModule, mode)
+      await pipeline!.compileVerilog(verilogFiles, topModule, mode, threads)
       store.addConsoleMessage('info', 'Compilation complete — simulation ready')
       store.compileStatus = 'ready'
     } catch (err) {

@@ -119,6 +119,7 @@ export class Pipeline {
     cppFiles: CppFile[],
     modelClass = 'Vtop',
     mode: 'debug' | 'release' = 'debug',
+    threads: number = 0,
   ): Promise<WebAssembly.Module> {
     if (!this.compiler) {
       await this.initCompiler()
@@ -148,6 +149,7 @@ export class Pipeline {
         resetSignal: resetInfo?.[0] ?? 'rst',
         resetActiveLow: resetInfo?.[1] ?? false,
         enableTracing: true,
+        threads,
       })
     } else {
       // Fall back to the simple harness
@@ -170,7 +172,7 @@ export class Pipeline {
     }
 
     try {
-      const result = await this.compiler!.compile(allFiles, undefined, onProgress, mode)
+      const result = await this.compiler!.compile(allFiles, undefined, onProgress, mode, threads)
       this.simulationWasmBytes = result.wasmBytes
       this.simulationJsGlue = result.jsGlue
       this.simulationWasm = await WebAssembly.compile(result.wasmBytes.slice().buffer)
@@ -207,6 +209,7 @@ export class Pipeline {
     files: VerilogFile[],
     topModule?: string,
     mode: 'debug' | 'release' = 'debug',
+    threads: number = 0,
   ): Promise<SimSignalInfo[]> {
     // Step 1: Verilate
     this.setState('verilating', 'Transpiling Verilog to C++...')
@@ -219,7 +222,7 @@ export class Pipeline {
     try {
       const result = await this.verilator!.verilate(files, topModule, (msg) => {
         this.setState('verilating', msg)
-      }, mode)
+      }, mode, threads)
       cppFiles = result.cppFiles
 
       // Log warnings
@@ -243,7 +246,7 @@ export class Pipeline {
       : 'Vtop'
 
     // Step 3: Compile C++ → WASM
-    await this.compile(cppFiles, modelClass, mode)
+    await this.compile(cppFiles, modelClass, mode, threads)
 
     // Step 4: Load into simulation worker
     return this.loadSimulation(this.simulationWasmBytes ?? undefined, this.simulationJsGlue)

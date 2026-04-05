@@ -28,6 +28,7 @@ interface CompileMessage {
   files: CppFile[]
   flags?: string[]
   mode?: 'debug' | 'release'  // debug = VCD tracing, release = max speed
+  threads?: number  // Number of simulation threads (0 = single-threaded)
 }
 
 type WorkerMessage = CompileMessage
@@ -672,7 +673,7 @@ function getLdFlags(): string[] {
   return flags
 }
 
-async function compile(files: CppFile[], extraFlags?: string[], mode: 'debug' | 'release' = 'debug'): Promise<void> {
+async function compile(files: CppFile[], extraFlags?: string[], mode: 'debug' | 'release' = 'debug', threads: number = 0): Promise<void> {
   if (!fileSystem || !clangTool || !ldTool) {
     postError('Compiler not initialized')
     return
@@ -689,6 +690,33 @@ async function compile(files: CppFile[], extraFlags?: string[], mode: 'debug' | 
     const { VERILATED_LIGHT_CPP } = await import('../lib/verilated-light')
     fileSystem.writeFile('/working/verilated_light.cpp', VERILATED_LIGHT_CPP)
 
+    const isThreaded = threads > 0
+
+    // When threading is enabled, patch headers and write thread pool implementation
+    if (isThreaded) {
+      postProgress('compile', 'Writing WASM threading headers...')
+      const {
+        VERILATED_H_MUTEX_INCLUDES,
+        VERILATED_H_MUTEX_CLASS,
+        VERILATED_THREADS_H_WASM,
+        VERILATED_CONFIG_H_THREADED,
+      } = await import('../lib/verilated-wasm-headers')
+      const { VERILATED_THREADS_WASM_CPP } = await import('../lib/verilated-threads-wasm')
+
+      // Patch verilated.h: replace std::mutex-based VerilatedMutex with atomics version
+      const origVerilatedH = fileSystem.readFile('/verilator/include/verilated.h', { encoding: 'utf8' }) as string
+      const patchedH = origVerilatedH
+        .replace('#include <mutex>\n#include <thread>', VERILATED_H_MUTEX_INCLUDES.trim())
+        .replace(
+          /\/\/\/ Mutex, wrapped to allow[\s\S]*?class VL_CAPABILITY\("mutex"\) VerilatedMutex final \{[\s\S]*?\};/,
+          VERILATED_H_MUTEX_CLASS.trim()
+        )
+      fileSystem.writeFile('/verilator/include/verilated.h', patchedH)
+      fileSystem.writeFile('/verilator/include/verilated_threads.h', VERILATED_THREADS_H_WASM)
+      fileSystem.writeFile('/verilator/include/verilated_config.h', VERILATED_CONFIG_H_THREADED)
+      fileSystem.writeFile('/working/verilated_threads_wasm.cpp', VERILATED_THREADS_WASM_CPP)
+    }
+
     for (const file of files) {
       const fullPath = file.path.startsWith('/') ? file.path : `/working/${file.path}`
       const dir = fullPath.substring(0, fullPath.lastIndexOf('/'))
@@ -700,13 +728,13 @@ async function compile(files: CppFile[], extraFlags?: string[], mode: 'debug' | 
     if (!usingStub) {
       // Direct clang + wasm-ld compilation (no emcc/Python needed).
       // Uses -fwasm-exceptions for native WASM exception handling.
-      postProgress('compile', `Compiling (${mode} mode)...`)
+      postProgress('compile', `Compiling (${mode} mode${isThreaded ? ', threaded' : ''})...`)
 
       const cppFiles = files.filter(f => f.path.endsWith('.cpp') || f.path.endsWith('.cc'))
       const allCppPaths = [
         ...cppFiles.map(f => f.path.startsWith('/') ? f.path : `/working/${f.path}`),
         '/working/verilated_light.cpp',
-        // VCD tracing is now done via manual buffer in the harness — no verilated_vcd_c.cpp needed
+        ...(isThreaded ? ['/working/verilated_threads_wasm.cpp'] : []),
       ]
 
       const sysroot = '/emscripten/cache/sysroot'
@@ -724,7 +752,9 @@ async function compile(files: CppFile[], extraFlags?: string[], mode: 'debug' | 
         '-DVL_IGNORE_UNKNOWN_ARCH',
         '-DVERILATOR',
         // No VM_TRACE — manual VCD writer in harness, no VerilatedVcdC dependency
-        '-DVL_THREADED=0',
+        ...(isThreaded
+          ? ['-DVL_THREADED=1', '-matomics', '-mbulk-memory']
+          : ['-DVL_THREADED=0']),
         '-D__EMSCRIPTEN__',
         '-D_LIBCPP_ABI_VERSION=2',
       ]
@@ -761,7 +791,30 @@ async function compile(files: CppFile[], extraFlags?: string[], mode: 'debug' | 
         }
         // Add the verilated_light.cpp
         allFileContents['/working/verilated_light.cpp'] = VERILATED_LIGHT_CPP
-        // Add verilator headers are in the pack, so sub-workers have them
+        // For threaded builds, pass patched headers and threading implementation to sub-workers
+        if (isThreaded) {
+          const {
+            VERILATED_H_MUTEX_INCLUDES,
+            VERILATED_H_MUTEX_CLASS,
+            VERILATED_THREADS_H_WASM,
+            VERILATED_CONFIG_H_THREADED,
+          } = await import('../lib/verilated-wasm-headers')
+          const { VERILATED_THREADS_WASM_CPP } = await import('../lib/verilated-threads-wasm')
+
+          allFileContents['/working/verilated_threads_wasm.cpp'] = VERILATED_THREADS_WASM_CPP
+
+          // Patch verilated.h for sub-workers too
+          const origH = fileSystem.readFile('/verilator/include/verilated.h', { encoding: 'utf8' }) as string
+          const patchedH2 = origH
+            .replace('#include <mutex>\n#include <thread>', VERILATED_H_MUTEX_INCLUDES.trim())
+            .replace(
+              /\/\/\/ Mutex, wrapped to allow[\s\S]*?class VL_CAPABILITY\("mutex"\) VerilatedMutex final \{[\s\S]*?\};/,
+              VERILATED_H_MUTEX_CLASS.trim()
+            )
+          allFileContents['/verilator/include/verilated.h'] = patchedH2
+          allFileContents['/verilator/include/verilated_threads.h'] = VERILATED_THREADS_H_WASM
+          allFileContents['/verilator/include/verilated_config.h'] = VERILATED_CONFIG_H_THREADED
+        }
 
         const promises: Promise<void>[] = []
         let workerIdx = 0
@@ -838,6 +891,13 @@ async function compile(files: CppFile[], extraFlags?: string[], mode: 'debug' | 
         '--export=sim_enable_trace', '--export=sim_get_vcd_data',
         '--export=sim_run_cycles',
         '--export=sim_bench_eval',
+        ...(isThreaded ? [
+          '--shared-memory',
+          '--import-memory',
+          '--max-memory=268435456',
+          '--export=wasm_get_thread_count',
+          '--export=wasm_thread_entry',
+        ] : []),
       ]
 
       // Write optimized sysroot libs (built with -fwasm-exceptions) to a separate
@@ -864,7 +924,9 @@ async function compile(files: CppFile[], extraFlags?: string[], mode: 'debug' | 
       if (wasmOptTool) {
         postProgress('compile', 'Optimizing...')
         const optResult = wasmOptTool.exec(
-          ['/usr/bin/wasm-opt', '-O3', '--enable-exception-handling', '/working/output.wasm', '-o', '/working/output.wasm'],
+          ['/usr/bin/wasm-opt', '-O3', '--enable-exception-handling',
+           ...(isThreaded ? ['--enable-threads', '--enable-bulk-memory'] : []),
+           '/working/output.wasm', '-o', '/working/output.wasm'],
           { cwd: '/working' },
         )
         if (optResult.returncode !== 0) {
@@ -888,7 +950,7 @@ async function compile(files: CppFile[], extraFlags?: string[], mode: 'debug' | 
         wasmBytes.byteOffset + wasmBytes.byteLength,
       )
       self.postMessage(
-        { type: 'compiled', wasmBytes: buffer },
+        { type: 'compiled', wasmBytes: buffer, threaded: isThreaded },
         [buffer],
       )
       return
@@ -1043,7 +1105,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
       if (!initialized) {
         await initEmception()
       }
-      await compile(msg.files, msg.flags, msg.mode || 'debug')
+      await compile(msg.files, msg.flags, msg.mode || 'debug', msg.threads ?? 0)
       break
     }
 

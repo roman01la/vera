@@ -100,6 +100,14 @@ uint64_t VlRNG::rand64() VL_MT_UNSAFE {
 
 IData VL_SCOPED_RAND_RESET_I(int bits, uint64_t, uint64_t) VL_MT_SAFE { return 0; }
 QData VL_SCOPED_RAND_RESET_Q(int bits, uint64_t, uint64_t) VL_MT_SAFE { return 0; }
+WDataOutP VL_SCOPED_RAND_RESET_W(int obits, WDataOutP outwp, uint64_t, uint64_t) VL_MT_SAFE {
+    for (int i = 0; i < VL_WORDS_I(obits); ++i) outwp[i] = 0;
+    return outwp;
+}
+WDataOutP VL_RAND_RESET_W(int obits, WDataOutP outwp) VL_MT_SAFE {
+    for (int i = 0; i < VL_WORDS_I(obits); ++i) outwp[i] = 0;
+    return outwp;
+}
 
 // ── VerilatedSyms ────────────────────────────────────────────────
 

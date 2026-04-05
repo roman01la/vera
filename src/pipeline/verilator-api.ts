@@ -83,6 +83,7 @@ export class VerilatorCompiler {
     topModule?: string,
     onProgress?: VerilatorProgress,
     mode: 'debug' | 'release' = 'debug',
+    threads: number = 0,
   ): Promise<VerilateResult> {
     if (!this.worker) throw new Error('Verilator not initialized — call init() first')
     if (!this.ready) await this.readyPromise
@@ -114,6 +115,7 @@ export class VerilatorCompiler {
         files,
         topModule,
         mode,
+        threads,
       })
     })
   }

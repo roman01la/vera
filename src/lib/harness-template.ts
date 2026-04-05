@@ -48,12 +48,14 @@ export function generateHarness(options: HarnessOptions): string {
   const getValueCases = signals
     .map(
       (sig, i) =>
-        `    case ${i}: return static_cast<uint64_t>(top->${sig.name});`,
+        sig.width > 64
+          ? `    case ${i}: return 0; // ${sig.name} is ${sig.width}-bit wide, too large for uint64_t`
+          : `    case ${i}: return static_cast<uint64_t>(top->${sig.name});`,
     )
     .join('\n')
 
   const setValueCases = signals
-    .filter((sig) => sig.direction === 'input')
+    .filter((sig) => sig.direction === 'input' && sig.width <= 64)
     .map((sig) => {
       const i = signals.indexOf(sig)
       return `    case ${i}: top->${sig.name} = static_cast<${sig.cppType}>(value); break;`
@@ -91,7 +93,7 @@ export function generateHarness(options: HarnessOptions): string {
     ? `
 static bool tracing_enabled = false;
 static bool vcd_header_written = false;
-${signals.map((sig) => `static uint64_t prev_${sig.name} = ~0ULL;`).join('\n')}
+${signals.filter((sig) => sig.width <= 64).map((sig) => `static uint64_t prev_${sig.name} = ~0ULL;`).join('\n')}
 
 // Pre-allocated VCD ring buffer — no std::string, no reallocation
 #define VCD_BUF_SIZE (256 * 1024 * 1024)  // 256MB fixed buffer
@@ -142,7 +144,7 @@ static void vcd_dump_signals() {
     vcd_putc('#');
     vcd_putu(sim_time);
     vcd_putc('\\n');
-${signals.map((sig, i) => {
+${signals.filter((sig) => sig.width <= 64).map((sig, i) => {
   const id = vcdId(i)
   if (sig.width === 1) {
     return `    { uint64_t v = top->${sig.name}; if (v != prev_${sig.name}) { vcd_putc(v ? '1' : '0'); vcd_putc('${id}'); vcd_putc('\\n'); prev_${sig.name} = v; } }`
@@ -172,7 +174,7 @@ void sim_enable_trace(bool enable) {
     tracing_enabled = enable;
     if (enable) {
         vcd_header_written = false;
-${signals.map((sig) => `        prev_${sig.name} = ~0ULL;`).join('\n')}
+${signals.filter((sig) => sig.width <= 64).map((sig) => `        prev_${sig.name} = ~0ULL;`).join('\n')}
     }
 }
 

@@ -83,6 +83,7 @@ async function verilate(
   files: Array<{ path: string; content: string }>,
   topModule?: string,
   _mode: 'debug' | 'release' = 'debug',
+  threads: number = 0,
 ): Promise<void> {
   if (!createVerilatorModule) {
     self.postMessage({ type: 'error', message: 'Verilator module not loaded' })
@@ -124,7 +125,7 @@ async function verilate(
   const effectiveTop = topModule ?? detectTopModule(files)
 
   // Build Verilator command line arguments
-  const threadCount = 0  // Threading: future use, set via function parameter
+  const threadCount = threads
   const args: string[] = [
     '--cc',                           // Generate C++ output
     '--Mdir', '/work/obj',            // Output directory
@@ -234,7 +235,7 @@ self.onmessage = async (e: MessageEvent) => {
         await initModule()
       }
       if (moduleReady) {
-        await verilate(msg.files, msg.topModule, msg.mode || 'debug')
+        await verilate(msg.files, msg.topModule, msg.mode || 'debug', msg.threads ?? 0)
       }
       break
     }

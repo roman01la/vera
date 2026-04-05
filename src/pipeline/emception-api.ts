@@ -126,6 +126,7 @@ export class EmceptionCompiler {
     flags?: string[],
     onProgress?: ProgressCallback,
     mode: 'debug' | 'release' = 'debug',
+    threads: number = 0,
   ): Promise<CompileResult> {
     if (!this.worker) {
       throw new Error('Compiler not initialized — call init() first')
@@ -167,6 +168,7 @@ export class EmceptionCompiler {
         files,
         flags,
         mode,
+        threads,
       }
       this.worker.postMessage(request)
     })

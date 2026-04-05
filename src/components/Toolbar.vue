@@ -7,7 +7,9 @@ const store = useProjectStore()
 const pipeline = usePipeline()
 
 function handleCompile() {
-  pipeline.compile(store.buildMode)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const threads = (self as any).__compileWithThreads ?? 0
+  pipeline.compile(store.buildMode, threads)
 }
 
 function handleRun() {
