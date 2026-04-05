@@ -49,28 +49,14 @@ export default {
       return new Response('Not found', { status: 404 })
     }
 
-    // Serve .pack requests using pre-compressed .pack.br with Content-Encoding: br
-    // The browser decompresses transparently — no brotli.wasm needed
+    // Serve .pack files from R2 (uncompressed — browser's brotli decompression
+    // of Content-Encoding: br doesn't work reliably in Web Worker fetch contexts)
     if (url.pathname.endsWith('.pack') && !url.pathname.endsWith('.pack.br')) {
       const filename = url.pathname.split('/').pop()!
-
-      // Try .pack.br from R2
-      const brObj = await env.R2.get(`packages/${filename}.br`)
-      if (brObj) {
-        return new Response(brObj.body, {
-          headers: {
-            ...PACK_HEADERS,
-            'Content-Encoding': 'br',
-          },
-        })
-      }
-
-      // Fall back to uncompressed .pack from R2
       const obj = await env.R2.get(`packages/${filename}`)
       if (obj) {
         return new Response(obj.body, { headers: PACK_HEADERS })
       }
-
       return new Response('Not found', { status: 404 })
     }
 
