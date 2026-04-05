@@ -792,7 +792,7 @@ async function compile(files: CppFile[], extraFlags?: string[], mode: 'debug' | 
         toCompile.push({ cppPath, objPath, baseName, contentHash })
       }
 
-      if (toCompile.length > 1 && clangWorkersReady && clangWorkers.length > 0 && !isThreaded) {
+      if (toCompile.length > 1 && clangWorkersReady && clangWorkers.length > 0) {
         // Parallel compilation using sub-workers
         postProgress('compile', `Compiling ${toCompile.length} files (${clangWorkers.length} parallel)...`)
 
@@ -808,8 +808,6 @@ async function compile(files: CppFile[], extraFlags?: string[], mode: 'debug' | 
         // For threaded builds, pass patched headers and threading implementation to sub-workers
         if (isThreaded) {
           const {
-            VERILATED_H_MUTEX_INCLUDES,
-            VERILATED_H_MUTEX_CLASS,
             VERILATED_THREADS_H_WASM,
             VERILATED_CONFIG_H_THREADED,
           } = await import('../lib/verilated-wasm-headers')
@@ -817,15 +815,8 @@ async function compile(files: CppFile[], extraFlags?: string[], mode: 'debug' | 
 
           allFileContents['/working/verilated_threads_wasm.cpp'] = VERILATED_THREADS_WASM_CPP
 
-          // Patch verilated.h for sub-workers too
-          const origH = fileSystem.readFile('/verilator/include/verilated.h', { encoding: 'utf8' }) as string
-          const patchedH2 = origH
-            .replace('#include <mutex>\n#include <thread>', VERILATED_H_MUTEX_INCLUDES.trim())
-            .replace(
-              /\/\/\/ Mutex, wrapped to allow[\s\S]*?class VL_CAPABILITY\("mutex"\) VerilatedMutex final \{[\s\S]*?\};/,
-              VERILATED_H_MUTEX_CLASS.trim()
-            )
-          allFileContents['/verilator/include/verilated.h'] = patchedH2
+          // Pass the already-patched headers to sub-workers
+          allFileContents['/verilator/include/verilated.h'] = fileSystem.readFile('/verilator/include/verilated.h', { encoding: 'utf8' }) as string
           allFileContents['/verilator/include/verilated_threads.h'] = VERILATED_THREADS_H_WASM
           allFileContents['/verilator/include/verilated_config.h'] = VERILATED_CONFIG_H_THREADED
         }
