@@ -7,9 +7,7 @@ const store = useProjectStore()
 const pipeline = usePipeline()
 
 function handleCompile() {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const threads = (self as any).__compileWithThreads ?? 0
-  pipeline.compile(store.buildMode, threads)
+  pipeline.compile(store.buildMode, store.threaded ? 2 : 0)
 }
 
 function handleRun() {
@@ -60,6 +58,10 @@ const statusLabels: Record<string, string> = {
         title="Release: no tracing, max speed"
       >Release</button>
     </div>
+    <label class="thread-toggle" title="Multi-threaded simulation (for large designs)">
+      <input type="checkbox" v-model="store.threaded" />
+      MT
+    </label>
     <span
       v-if="store.compileStatus !== 'idle'"
       class="compile-status"
@@ -137,5 +139,19 @@ const statusLabels: Record<string, string> = {
 
 .compile-status.error {
   color: var(--error);
+}
+
+.thread-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.thread-toggle input {
+  margin: 0;
 }
 </style>

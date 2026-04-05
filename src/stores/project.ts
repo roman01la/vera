@@ -28,6 +28,7 @@ export const useProjectStore = defineStore('project', () => {
   const signals = ref<Signal[]>([])
   const projectName = ref('default')
   const buildMode = ref<'debug' | 'release'>('debug')
+  const threaded = ref(false)
   const bridgeStatus = ref<BridgeStatus>('disconnected')
   const bridgeMappings = ref<SignalMapping[]>([])
   const vcdData = ref('')
@@ -119,6 +120,7 @@ export const useProjectStore = defineStore('project', () => {
     signals,
     projectName,
     buildMode,
+    threaded,
     bridgeStatus,
     bridgeMappings,
     vcdData,
