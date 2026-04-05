@@ -130,7 +130,7 @@ export class SimulationRunner {
    *
    * The ArrayBuffer is transferred (not cloned) for efficiency.
    */
-  async load(wasmBytes: Uint8Array, jsGlue?: string, threaded = false): Promise<SimSignalInfo[]> {
+  async load(wasmBytes: Uint8Array, jsGlue?: string, threaded = false, threads = 0): Promise<SimSignalInfo[]> {
     if (!this.worker) {
       this.initWorker()
     }
@@ -141,7 +141,7 @@ export class SimulationRunner {
         wasmBytes.byteOffset + wasmBytes.byteLength,
       )
       this.worker!.postMessage(
-        { type: 'load', wasmBytes: buffer, jsGlue, threaded },
+        { type: 'load', wasmBytes: buffer, jsGlue, threaded, threads },
         [buffer], // Transfer the ArrayBuffer
       )
     })

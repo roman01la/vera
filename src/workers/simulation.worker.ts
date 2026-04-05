@@ -839,50 +839,98 @@ self.onmessage = async (e: MessageEvent) => {
           ctors()
         }
 
-        // Initialize the simulation
+        // For threaded builds: spawn worker threads BEFORE sim_init
+        // Workers instantiate their WASM (reinitializing shared memory data segments).
+        // Then sim_init writes task slot state which workers can see.
+        const nThreads = (isThreaded && wasmModule && sharedMemory) ? (msg.threads ?? 1) - 1 : 0
+        if (nThreads > 0) {
+            self.postMessage({ type: 'display', text: `[sim] Spawning ${nThreads} thread workers...` })
+
+            // Collect import info so workers can build their own stubs
+            const importInfo = WebAssembly.Module.imports(wasmModule!).map(imp => ({
+              module: imp.module,
+              name: imp.name,
+              kind: imp.kind,
+            }))
+
+            for (let i = 0; i < nThreads; i++) {
+              const workerCode = `
+                self.onmessage = async (e) => {
+                  try {
+                    const { wasmModule, memory, threadId, importInfo } = e.data;
+
+                    // Build import stubs — functions can't be sent via postMessage
+                    const imports = {};
+                    for (const imp of importInfo) {
+                      if (!imports[imp.module]) imports[imp.module] = {};
+                      if (imp.kind === 'function') {
+                        imports[imp.module][imp.name] = () => 0;
+                      } else if (imp.kind === 'memory') {
+                        imports[imp.module][imp.name] = memory;
+                      } else if (imp.kind === 'table') {
+                        imports[imp.module][imp.name] = new WebAssembly.Table({ initial: 0, element: 'anyfunc' });
+                      } else if (imp.kind === 'global') {
+                        imports[imp.module][imp.name] = new WebAssembly.Global({ value: 'i32', mutable: true }, 0);
+                      }
+                    }
+
+                    // Override memory import with the shared memory
+                    if (imports.env) imports.env.memory = memory;
+
+                    const instance = await WebAssembly.instantiate(wasmModule, imports);
+                    // Do NOT call __wasm_call_ctors — shared memory already initialized by main thread
+                    self.postMessage({ type: 'started', threadId });
+
+                    // Call wasm_thread_entry — blocks until shutdown
+                    instance.exports.wasm_thread_entry(threadId);
+                    self.postMessage({ type: 'exited', threadId });
+                  } catch (err) {
+                    self.postMessage({ type: 'error', threadId: e.data.threadId, message: String(err) });
+                  }
+                };
+              `
+              const blob = new Blob([workerCode], { type: 'application/javascript' })
+              const w = new Worker(URL.createObjectURL(blob))
+              w.postMessage({ wasmModule: wasmModule!, memory: sharedMemory!, threadId: i, importInfo })
+              threadWorkers.push(w)
+            }
+
+            // Wait for all workers to confirm they started
+            self.postMessage({ type: 'display', text: `[sim] Waiting for ${nThreads} thread workers to start...` })
+            await new Promise<void>((resolve) => {
+              let started = 0
+              for (const w of threadWorkers) {
+                w.onmessage = (ev) => {
+                  if (ev.data.type === 'started') {
+                    started++
+                    self.postMessage({ type: 'display', text: `[sim] Thread worker ${ev.data.threadId} started (${started}/${nThreads})` })
+                    if (started >= nThreads) resolve()
+                  } else if (ev.data.type === 'error') {
+                    self.postMessage({ type: 'display', text: `[sim] Thread worker ${ev.data.threadId} error: ${ev.data.message}` })
+                    resolve()  // Don't block forever on error
+                  }
+                }
+              }
+              // Timeout after 10s
+              setTimeout(() => {
+                if (started < nThreads) {
+                  self.postMessage({ type: 'display', text: `[sim] Thread worker timeout: only ${started}/${nThreads} started` })
+                }
+                resolve()
+              }, 10000)
+            })
+            self.postMessage({ type: 'display', text: `[sim] All thread workers ready` })
+        }
+
+        // Initialize the simulation (AFTER workers are ready for threaded builds)
         self.postMessage({ type: 'display', text: '[sim] Calling sim_init()...' })
         try {
           callExport('sim_init')
         } catch (e) {
-          // Emscripten throws exception pointers as numbers during C++ exception handling.
-          // If sim_init threw, it might be a caught-and-handled exception from the C++ runtime
-          // (e.g., locale initialization). Check if the simulation is still usable.
           if (typeof e === 'number') {
-            self.postMessage({ type: 'display', text: `[sim] C++ exception during init (ptr=${e}), attempting to continue...` })
+            self.postMessage({ type: 'display', text: `[sim] C++ exception during init (ptr=${e}), continuing...` })
           } else {
             throw e
-          }
-        }
-
-        // Spawn thread workers for threaded builds
-        if (isThreaded && wasmModule && sharedMemory) {
-          const getThreadCount = getExport<() => number>('wasm_get_thread_count')
-          const nThreads = getThreadCount ? getThreadCount() : 0
-          if (nThreads > 0) {
-            self.postMessage({ type: 'display', text: `[sim] Spawning ${nThreads} thread workers...` })
-            for (let i = 0; i < nThreads; i++) {
-              const blob = new Blob([`
-                let wasmInstance;
-                self.onmessage = async (e) => {
-                  const { wasmModule, memory, threadId, imports: importStubs } = e.data;
-                  const imports = { env: { memory, ...importStubs }, wasi_snapshot_preview1: importStubs };
-                  wasmInstance = await WebAssembly.instantiate(wasmModule, imports);
-                  // Call the thread entry point — this blocks until shutdown
-                  wasmInstance.exports.wasm_thread_entry(threadId);
-                };
-              `], { type: 'application/javascript' })
-              const w = new Worker(URL.createObjectURL(blob), { type: 'module' })
-              // Build minimal import stubs for the thread worker
-              const stubImports: Record<string, unknown> = {}
-              for (const imp of WebAssembly.Module.imports(wasmModule)) {
-                if (imp.kind === 'function' && imp.name !== 'memory') {
-                  stubImports[imp.name] = () => 0
-                }
-              }
-              w.postMessage({ wasmModule, memory: sharedMemory, threadId: i, imports: stubImports })
-              threadWorkers.push(w)
-            }
-            self.postMessage({ type: 'display', text: `[sim] ${nThreads} thread workers started` })
           }
         }
 

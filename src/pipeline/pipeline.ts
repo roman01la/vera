@@ -44,6 +44,7 @@ export class Pipeline {
   private simulationWasmBytes: Uint8Array | null = null
   private simulationJsGlue: string | undefined = undefined
   private simulationThreaded = false
+  private simulationThreadCount = 0
   private signalMetadata: SignalInfo[] = []
   private callbacks: PipelineCallbacks = {}
 
@@ -177,6 +178,7 @@ export class Pipeline {
       this.simulationWasmBytes = result.wasmBytes
       this.simulationJsGlue = result.jsGlue
       this.simulationThreaded = result.threaded ?? false
+      this.simulationThreadCount = threads
       this.simulationWasm = await WebAssembly.compile(result.wasmBytes.slice().buffer)
       this.setState('idle', 'Compilation complete')
       return this.simulationWasm
@@ -271,7 +273,7 @@ export class Pipeline {
     const bytes = wasmBytes ?? this.simulationWasmBytes!
     const glue = jsGlue ?? this.simulationJsGlue
     try {
-      const signals = await this.simulation!.load(bytes, glue, threaded)
+      const signals = await this.simulation!.load(bytes, glue, threaded, threaded ? this.simulationThreadCount : 0)
       this.setState('idle', 'Simulation loaded and ready')
       this.callbacks.onCompiled?.(signals)
       return signals
