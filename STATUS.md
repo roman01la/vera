@@ -6,233 +6,76 @@ The full Verilog-to-simulation pipeline runs in the browser:
 
 1. **Editor** — Monaco editor with Verilog syntax, example projects, file explorer
 2. **Verilator** — `verilator_bin.wasm` transpiles `.v` to C++ (< 1s)
-3. **Emception** — LLVM/Clang compiled to WASM compiles C++ to `.wasm` (~3s incremental with parallel workers)
-4. **Simulation** — Hot-loads compiled WASM, runs at ~150 MHz (no tracing) / ~59 MHz (VCD tracing)
-5. **Waveform Viewer** — Surfer iframe embed, loads VCD from simulation
-6. **Signal Inspector** — Live signal values in hex/dec/bin
-7. **Console** — Compile output, `$display` messages, error diagnostics
-8. **Cloudflare deployment** — Workers + R2 for large pack files
+3. **Emception** — LLVM/Clang compiled to WASM compiles C++ to `.wasm` (~2s counter, ~10s TPU with parallel workers)
+4. **Simulation** — Hot-loads compiled WASM, runs at ~200 MHz (counter) / ~120 MHz (TPU 16x16)
+5. **Multi-threaded simulation** — Optional `--threads 2` via MT toggle, uses WASM atomics + Web Workers
+6. **Waveform Viewer** — Surfer iframe embed, loads VCD from simulation
+7. **Signal Inspector** — Live signal values in hex/dec/bin
+8. **Console** — Compile output, `$display` messages, error diagnostics
+9. **Cloudflare deployment** — Workers + R2 for large pack files
 
-## What's Broken
+## Performance (single-threaded)
 
-**The Emception LLVM box `.mjs` files are mismatched with the `.wasm` files.**
+| Design | Lines | WASM Size | sim_run_cycles | Displayed |
+|--------|-------|-----------|---------------|-----------|
+| counter.v | 12 | 26 KB | 209 MHz | 200 MHz |
+| PicoRV32 SoC | 3,151 | 48 KB | 112 MHz | 120 MHz |
+| TPU 16x16 | 5,267 | 157 KB | 108 MHz | 120 MHz |
 
-During the emsdk 5.0.5 investigation, the original emsdk 3.1.24 `.mjs` files (Emscripten JS glue code) were overwritten and cannot be recovered:
+### Optimizations applied
+- No-exception sysroot libs (`libc++-noexcept.a`)
+- All Verilator runtime stubs in WASM (zero `invoke_*` JS boundary crossings)
+- `sim_run_cycles(n)` — batched eval entirely in WASM, single JS call
+- Single eval per cycle (posedge only, skip redundant negedge)
+- Pause via `Atomics.load` on `SharedArrayBuffer` flag (no async yield)
+- JS-tracked cycle counter (avoids uint32 wrapping from WASM)
 
-- The `.mjs` files are NOT stored in git (too large, generated artifacts)
-- The `.mjs` files are NOT inside the `.pack` files (packs only contain `.wasm` binaries)
-- The Hetzner build server that produced them was deleted
-- The Cloudflare R2 bucket doesn't have them
+## Multi-threaded Simulation
 
-**Current state of files in `public/emception/`:**
+Enabled via the **MT** checkbox in the toolbar. Uses Verilator's `--threads 2` mode.
 
-| File | Version | Status |
-|------|---------|--------|
-| `llvm/llvm-box.mjs` | emsdk 5.0.5 | Has bug fixes but incompatible with old `.wasm` |
-| `llvm/llvm-box.wasm` | emsdk 5.0.5 | Matches `.mjs` but clang can't compile (header incompatibility) |
-| `binaryen/binaryen-box.mjs` | emsdk 5.0.5 | Same situation |
-| `binaryen/binaryen-box.wasm` | emsdk 5.0.5 | Same situation |
-| `packages/emscripten.pack` | emsdk 3.1.24 | Original, has sysroot headers |
-| `packages/wasm.pack` | emsdk 3.1.24 | Original, contains old `.wasm` files |
-| `EmProcess.mjs` | Patched | Has 5 bug fixes (see below) |
-| `wasm-package/*` | emsdk 3.1.24 | Original, works |
-
-**To fix:** Rebuild Emception with emsdk 3.1.24 to get matching `.mjs` + `.wasm` pairs.
-
-## Bug Fixes Discovered
-
-These fixes must be applied to the `.mjs` files after any rebuild:
-
-### 1. `EmProcess.mjs` — ErrnoError.name (CRITICAL)
-
-The `#improveErrnoError()` method replaces `FS.ErrnoError` with a custom class. Without `this.name = "ErrnoError"`, all syscall error handling breaks because catch blocks check `e.name === "ErrnoError"`.
-
-```javascript
-// In #improveErrnoError(), add to the constructor:
-this.name = "ErrnoError";
+### Architecture
+```
+simulation.worker.ts (main thread)
+  ├─ WASM module with SharedArrayBuffer memory
+  │   ├─ sim_eval() dispatches MTasks to workers via atomics
+  │   ├─ VlThreadPool (atomics-based, replaces pthreads)
+  │   └─ VlMTaskVertex (std::atomic — works natively)
+  ├─ Web Worker 0 (same WASM, shared memory)
+  │   └─ wasm_thread_entry(0) — worker loop
+  └─ ...
 ```
 
-### 2. `llvm-box.mjs` / `binaryen-box.mjs` — updateMemoryViews (CRITICAL)
+### How it works
+- `verilated-wasm-headers.ts` patches `verilated.h` to replace `std::mutex` with WASM atomics spinlock
+- `verilated-threads-wasm.ts` implements `VlThreadPool` using `__builtin_wasm_memory_atomic_wait32/notify`
+- Compilation adds `-matomics -mbulk-memory --shared-memory --import-memory`
+- Workers are spawned as blob Web Workers that instantiate the same WASM module with shared memory
+- Workers wait in `wasm_thread_entry()` for tasks, execute MTasks, signal completion via atomics
 
-When `WebAssembly.Memory` grows, the local `HEAPU8`/`HEAP32` variables are updated but `Module.HEAPU8`/`Module.HEAP32` become stale (pointing to a detached ArrayBuffer). `EmProcess.exec()` then operates on dead memory.
+### Limitations
+- Threading adds overhead (~33% slower) for small designs due to per-MTask Atomics.wait/notify cost
+- Sysroot libs lack atomics metadata — linked with `--no-check-features`
+- Some designs can't be parallelized (Verilator warns `UNOPTTHREADS`)
+- Hardcoded to 2 threads (1 main + 1 worker)
 
-```javascript
-// Add at the end of updateMemoryViews():
-Module.HEAPU8 = HEAPU8;
-Module.HEAP32 = HEAP32;
-```
+## Emception Build
 
-### 3. `EmProcess.mjs` — allocateUTF8 fallback
+The LLVM box was rebuilt with emsdk 3.1.24 on a Hetzner CPX52 server. Matching `.mjs` + `.wasm` pairs.
 
-emsdk 5.0.5 removed `allocateUTF8`. Use a fallback:
+### Bug fixes applied to `.mjs` files
+1. `EmProcess.mjs` — `ErrnoError.name = "ErrnoError"` in constructor
+2. `EmProcess.mjs` — `FS.genericErrors || {}` guard
 
-```javascript
-const allocUTF8 = this._module.allocateUTF8 || ((str) => {
-    const len = this._module.lengthBytesUTF8(str) + 1;
-    const ptr = this._module._malloc(len);
-    this._module.stringToUTF8(str, ptr, len);
-    return ptr;
-});
-```
-
-### 4. `EmProcess.mjs` — FS.genericErrors guard
-
-emsdk 5.0.5 may not define `FS.genericErrors`. Guard with `|| {}`:
-
-```javascript
-Object.keys(FS.genericErrors || {}).forEach(...)
-```
-
-### 5. `EmProcess.mjs` — Module constructor compatibility
-
-emsdk 3.1.24 uses `new Module()` (constructor). emsdk 5.0.5 uses `Module()` (async factory). Support both:
-
-```javascript
-try {
-    this._module = await new Module(moduleOpts);
-} catch (e) {
-    if (e instanceof TypeError) {
-        this._module = await Module(moduleOpts);
-    } else { throw e; }
-}
-```
-
-### 6. `clang-worker.ts` — Pre-fetch wasmBinary
-
-Sub-workers must fetch `llvm-box.wasm` via HTTP to avoid loading a mismatched version from the virtual FS pack:
-
-```javascript
-const resp = await fetch(`${origin}/wasm/llvm-box.wasm`);
-if (resp.ok) wasmBinary = new Uint8Array(await resp.arrayBuffer());
-```
-
-## Rebuilding Emception on Hetzner
-
-The LLVM box must be rebuilt from the Emception source to get matching `.mjs` + `.wasm` pairs. This requires a powerful server (LLVM compilation is CPU/RAM intensive).
-
-### Step 1: Create a Hetzner Server
-
+### Rebuilding
 ```bash
-# Install hcloud CLI: brew install hcloud
-# Set API token: hcloud context create vera
-
-# Create a dedicated build server (CPX51 = 16 vCPU, 32GB RAM)
-hcloud server create \
-  --name emception-build \
-  --type cpx51 \
-  --image ubuntu-24.04 \
-  --ssh-key <your-key-name> \
-  --user-data-file scripts/emception-cloud-init.sh
-
-# Or for faster builds, use a CCX63 (48 vCPU, 192GB RAM)
-hcloud server create \
-  --name emception-build \
-  --type ccx63 \
-  --image ubuntu-24.04 \
-  --ssh-key <your-key-name> \
-  --user-data-file scripts/emception-cloud-init.sh
+# Server: emception-build (Hetzner, stopped)
+hcloud server poweron emception-build
+ssh root@168.119.115.141
+# Artifacts at /root/emception/build/
+# Fetch: scripts/fetch-emception-from-server.sh 168.119.115.141
+# Stop: hcloud server shutdown emception-build
 ```
-
-### Step 2: Monitor the Build
-
-```bash
-# SSH into the server
-ssh root@<server-ip>
-
-# Watch the build log
-tail -f /root/emception-build.log
-
-# Check if build is complete
-test -f /root/BUILD_COMPLETE && echo "DONE" || echo "Still building..."
-```
-
-The build takes **30–60 minutes on 16+ cores**. The cloud-init script (`scripts/emception-cloud-init.sh`) handles everything automatically.
-
-### Step 3: Fetch Artifacts
-
-```bash
-# Use the fetch script (updates the default IP first)
-scripts/fetch-emception-from-server.sh <server-ip>
-```
-
-This rsync's the build output to `public/emception/`. Key files:
-
-```
-build/emception/
-├── llvm/
-│   └── llvm-box.mjs          ← JS glue (MUST match .wasm)
-├── binaryen/
-│   └── binaryen-box.mjs      ← JS glue (MUST match .wasm)
-├── packages/
-│   ├── emscripten.pack(.br)   ← Sysroot headers + emscripten tools
-│   ├── wasm.pack(.br)         ← Contains .wasm binaries
-│   └── cpython.pack(.br)      ← Python stdlib (for emcc, not used by us)
-└── wasm-package/
-    ├── wasm-package.mjs
-    └── wasm-package.wasm
-
-build/llvm/bin/
-└── llvm-box.wasm              ← LLVM toolchain WASM binary
-
-build/binaryen/bin/
-└── binaryen-box.wasm          ← Binaryen WASM binary
-```
-
-### Step 4: Apply Bug Fixes
-
-After fetching, apply the 6 bug fixes listed above to `EmProcess.mjs`, `llvm-box.mjs`, and `binaryen-box.mjs`.
-
-### Step 5: Delete the Server
-
-```bash
-hcloud server delete emception-build
-```
-
-**Always delete the server after fetching artifacts.** Hetzner charges by the hour.
-
-## emsdk 5.0.5 Investigation — Why It Failed
-
-### Goal
-
-Eliminate `invoke_*` JS boundary crossings from the simulation output. These functions are Emscripten's setjmp/longjmp wrappers that cause WASM-to-JS-to-WASM roundtrips on every C++ exception handling site.
-
-### What Was Tried
-
-1. Rebuilt Emception LLVM box with emsdk 5.0.5 on Hetzner (Threadripper, 128 cores)
-2. Rebuilt sysroot libraries (`libc.a`, `libc++.a`, etc.) with `-fno-exceptions`
-3. Patched EmProcess.mjs, LlvmBoxProcess.mjs, BinaryenBoxProcess.mjs for new API
-
-### Why It Failed
-
-**The LLVM box bundles old LLVM (~14/15), not LLVM 19.**
-
-Emception compiles a specific LLVM commit to WASM. When emsdk 5.0.5 (which uses LLVM 23 as the host compiler) builds this old LLVM source, the resulting clang binary has subtle bugs:
-
-- `std::ratio::num` template member becomes inaccessible
-- Template instantiation produces incorrect diagnostics  
-- The clang binary crashes with "table index is out of bounds" when emitting errors
-
-The sysroot headers (from the emscripten pack, emsdk 3.1.24) are also incompatible with the emsdk 5.0.5-compiled clang. And the emsdk 5.0.5 headers require Clang 19+, which the old LLVM box isn't.
-
-### Key Insight
-
-**The invoke_* overhead is in the simulation output, not the compiler.** It's already addressed by:
-
-- `-fno-exceptions` in clang compilation flags
-- `verilated_light.cpp` — minimal Verilator runtime with no C++ exceptions
-- emsdk 5.0.5 sysroot libs in `public/wasm/sysroot-lib/` (built with `-fno-exceptions`)
-
-The LLVM box itself doesn't need to be rebuilt with emsdk 5.0.5. The original emsdk 3.1.24 build works correctly.
-
-### Bugs Found Along the Way
-
-| Bug | Symptom | Root Cause |
-|-----|---------|------------|
-| WASM import `a.aa` not found | `LinkError` on module load | Old `.wasm` paired with new `.mjs` — different import tables |
-| `FS error: ESPIPE` | Crash during clang execution | `ErrnoError.name` not set, syscall catch blocks don't catch it |
-| Detached ArrayBuffer | `TypeError` on `HEAPU8.fill()` | Memory growth not synced to `Module.HEAPU8` |
-| `no member named 'num'` | Clang compilation error | emsdk 3.1.24 headers incompatible with 5.0.5-compiled clang |
-| `static_assert(false)` | Clang compilation error | emsdk 5.0.5 headers require Clang 19+, box has LLVM ~14 |
 
 ## Architecture Overview
 
@@ -241,47 +84,47 @@ User writes Verilog
         │
         ▼
 ┌─────────────────┐
-│ verilator.worker │  verilator_bin.wasm (Emscripten build)
+│ verilator.worker │  verilator_bin.wasm
 │   Verilog → C++ │  < 1 second
 └────────┬────────┘
          │ C++ files
          ▼
 ┌─────────────────┐
 │ compiler.worker  │  Emception (llvm-box.wasm + binaryen-box.wasm)
-│    C++ → WASM   │  ~3s incremental, 4 parallel clang sub-workers
+│    C++ → WASM   │  ~2-10s, 4 parallel clang sub-workers
 └────────┬────────┘
          │ simulation.wasm
          ▼
 ┌─────────────────┐
 │ simulation.worker│  Hot-loads compiled WASM
-│   Run/Pause/Step │  ~150 MHz (release) / ~59 MHz (debug+VCD)
+│   Run/Pause/Step │  ~200 MHz (single-threaded) / ~120 MHz (threaded)
 └────────┬────────┘
          │ signal values, VCD data
          ▼
    UI (Vue 3 + Monaco + Surfer)
 ```
 
-## File Inventory
-
-### Critical files (not in git)
-
-| Path | Size | Source |
-|------|------|--------|
-| `public/emception/packages/emscripten.pack` | 393 MB | Emception build |
-| `public/emception/packages/wasm.pack` | 73 MB | Emception build |
-| `public/emception/llvm/llvm-box.wasm` | ~60 MB | Emception build |
-| `public/emception/llvm/llvm-box.mjs` | ~143 KB | Emception build |
-| `public/wasm/verilator_bin.wasm` | ~12 MB | `scripts/build-verilator-wasm.sh` |
-| `public/wasm/sysroot-lib/*.a` | ~18 MB | Hetzner build (emsdk 5.0.5) |
-
-### Key source files
+## Key Source Files
 
 | Path | Purpose |
 |------|---------|
 | `src/workers/compiler.worker.ts` | Orchestrates Emception compilation pipeline |
 | `src/workers/clang-worker.ts` | Parallel clang sub-worker |
-| `src/workers/simulation.worker.ts` | Runs compiled simulation WASM |
+| `src/workers/simulation.worker.ts` | Runs compiled simulation WASM, spawns thread workers |
 | `src/workers/verilator.worker.ts` | Runs verilator_bin.wasm |
 | `src/lib/harness-template.ts` | C++ harness with manual VCD writer |
 | `src/lib/verilated-light.ts` | Minimal Verilator runtime (~200 lines) |
-| `public/emception/EmProcess.mjs` | Emception process wrapper (patched) |
+| `src/lib/verilated-wasm-headers.ts` | Patched headers for WASM threading |
+| `src/lib/verilated-threads-wasm.ts` | WASM thread pool implementation |
+| `src/pipeline/pipeline.ts` | Pipeline orchestration (verilate → compile → load → run) |
+
+## Critical Files (not in git)
+
+| Path | Size | Source |
+|------|------|--------|
+| `public/emception/packages/emscripten.pack` | 375 MB | Emception build |
+| `public/emception/packages/wasm.pack` | 70 MB | Emception build |
+| `public/emception/llvm/llvm-box.wasm` | 57 MB | Emception build |
+| `public/emception/llvm/llvm-box.mjs` | 93 KB | Emception build |
+| `public/wasm/verilator_bin.wasm` | ~7 MB | `scripts/build-verilator-wasm.sh` |
+| `public/wasm/sysroot-lib/*.a` | ~12 MB | emsdk 3.1.24 noexcept build |
