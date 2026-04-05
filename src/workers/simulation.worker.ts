@@ -598,7 +598,7 @@ function runLoop(maxCycles?: number): void {
   Atomics.store(pauseFlag, 0, 0)
 
   const UPDATE_INTERVAL_MS = 250
-  const CYCLES_PER_BATCH = 5_000_000
+  const CYCLES_PER_BATCH = isThreaded ? 1_000_000 : 5_000_000  // Smaller batches for threaded (needs message flush)
 
   const runCyclesFn = getExport<(n: number) => number>('sim_run_cycles')
   const evalFn = getExport<() => number>('sim_eval')!
@@ -608,11 +608,11 @@ function runLoop(maxCycles?: number): void {
   let lastUpdate = performance.now()
   let totalCycles = 0
 
-  while (running) {
-    // Check pause flag (set by onmessage handler via Atomics.store)
-    if (Atomics.load(pauseFlag, 0) !== 0) {
+  function runBatch() {
+    if (!running || Atomics.load(pauseFlag, 0) !== 0) {
       paused = true
-      break
+      postStateUpdate()
+      return
     }
 
     let batchCycles = CYCLES_PER_BATCH
@@ -661,7 +661,12 @@ function runLoop(maxCycles?: number): void {
       self.postMessage({ type: 'state', cycleCount, signals })
       lastUpdate = now
     }
+
+    // Schedule next batch — yields the event loop so messages can flush
+    setTimeout(runBatch, 0)
   }
+
+  runBatch()
 
   // Post final state when paused
   if (paused) {
@@ -878,8 +883,11 @@ self.onmessage = async (e: MessageEvent) => {
                     if (imports.env) imports.env.memory = memory;
 
                     const instance = await WebAssembly.instantiate(wasmModule, imports);
-                    // Do NOT call __wasm_call_ctors — shared memory already initialized by main thread
-                    self.postMessage({ type: 'started', threadId });
+                    // Report diagnostics before entering the blocking loop
+                    const slotAddr = instance.exports.wasm_debug_slot_addr ? instance.exports.wasm_debug_slot_addr() : -1;
+                    const numWorkers = instance.exports.wasm_debug_num_workers ? instance.exports.wasm_debug_num_workers() : -1;
+                    const slotStatus = instance.exports.wasm_debug_slot_status ? instance.exports.wasm_debug_slot_status(threadId) : -1;
+                    self.postMessage({ type: 'started', threadId, slotAddr, numWorkers, slotStatus });
 
                     // Call wasm_thread_entry — blocks until shutdown
                     instance.exports.wasm_thread_entry(threadId);
@@ -903,7 +911,7 @@ self.onmessage = async (e: MessageEvent) => {
                 w.onmessage = (ev) => {
                   if (ev.data.type === 'started') {
                     started++
-                    self.postMessage({ type: 'display', text: `[sim] Thread worker ${ev.data.threadId} started (${started}/${nThreads})` })
+                    self.postMessage({ type: 'display', text: `[sim] Thread worker ${ev.data.threadId} started: slotAddr=${ev.data.slotAddr}, numWorkers=${ev.data.numWorkers}, status=${ev.data.slotStatus}` })
                     if (started >= nThreads) resolve()
                   } else if (ev.data.type === 'error') {
                     self.postMessage({ type: 'display', text: `[sim] Thread worker ${ev.data.threadId} error: ${ev.data.message}` })
@@ -932,6 +940,14 @@ self.onmessage = async (e: MessageEvent) => {
           } else {
             throw e
           }
+        }
+
+        // Debug: report main thread's view of task slots
+        if (isThreaded) {
+          const mainSlotAddr = callExport('wasm_debug_slot_addr')
+          const mainNumWorkers = callExport('wasm_debug_num_workers')
+          const mainSlotStatus = callExport('wasm_debug_slot_status', 0)
+          self.postMessage({ type: 'display', text: `[sim] Main thread: slotAddr=${mainSlotAddr}, numWorkers=${mainNumWorkers}, slot0.status=${mainSlotStatus}` })
         }
 
         // Query signals

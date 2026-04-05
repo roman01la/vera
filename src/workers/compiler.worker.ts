@@ -912,6 +912,9 @@ async function compile(files: CppFile[], extraFlags?: string[], mode: 'debug' | 
           '--max-memory=268435456',
           '--export=wasm_get_thread_count',
           '--export=wasm_thread_entry',
+          '--export=wasm_debug_slot_addr',
+          '--export=wasm_debug_slot_status',
+          '--export=wasm_debug_num_workers',
         ] : []),
       ]
 

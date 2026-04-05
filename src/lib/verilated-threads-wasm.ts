@@ -99,6 +99,23 @@ uint32_t wasm_get_thread_count() {
     return g_wasmNumWorkers;
 }
 
+// Debug: return addresses and state of task slots
+__attribute__((visibility("default"))) __attribute__((used))
+uint32_t wasm_debug_slot_addr() {
+    return reinterpret_cast<uint32_t>(&g_wasmTaskSlots[0]);
+}
+
+__attribute__((visibility("default"))) __attribute__((used))
+uint32_t wasm_debug_slot_status(uint32_t idx) {
+    if (idx >= VL_MAX_WASM_THREADS) return 0xDEAD;
+    return g_wasmTaskSlots[idx].status.load(std::memory_order_relaxed);
+}
+
+__attribute__((visibility("default"))) __attribute__((used))
+uint32_t wasm_debug_num_workers() {
+    return g_wasmNumWorkers;
+}
+
 __attribute__((visibility("default"))) __attribute__((used))
 void wasm_thread_entry(uint32_t threadId) {
     if (threadId >= VL_MAX_WASM_THREADS) return;
