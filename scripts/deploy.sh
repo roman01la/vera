@@ -70,8 +70,14 @@ for f in public/emception/llvm/llvm-box.wasm public/emception/binaryen/binaryen-
 done
 
 # Upload pack files to R2 (served by the worker)
+# Skip files >300MB (wrangler upload limit) — upload those manually via dashboard
 for f in public/emception/packages/*.pack; do
   if [ -f "$f" ]; then
+    size=$(stat -f%z "$f" 2>/dev/null || stat -c%s "$f" 2>/dev/null)
+    if [ "$size" -gt 314572800 ]; then
+      echo "  Skipping $(basename "$f") ($(du -h "$f" | cut -f1) > 300MB limit, upload via R2 dashboard)"
+      continue
+    fi
     key="packages/$(basename "$f")"
     echo "  Uploading $key ($(du -h "$f" | cut -f1))"
     npx wrangler r2 object put "$R2_BUCKET/$key" --file "$f" --content-type "application/octet-stream" --remote
