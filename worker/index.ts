@@ -6,10 +6,15 @@ interface Env {
   R2: R2Bucket
 }
 
-const PACK_HEADERS = {
-  'Content-Type': 'application/octet-stream',
+// Required on ALL responses for SharedArrayBuffer support
+const CROSS_ORIGIN_HEADERS = {
   'Cross-Origin-Opener-Policy': 'same-origin',
   'Cross-Origin-Embedder-Policy': 'require-corp',
+}
+
+const PACK_HEADERS = {
+  'Content-Type': 'application/octet-stream',
+  ...CROSS_ORIGIN_HEADERS,
   'Cross-Origin-Resource-Policy': 'same-origin',
   'Cache-Control': 'public, max-age=31536000, immutable',
 }
@@ -76,6 +81,12 @@ export default {
       return new Response('Not found', { status: 404 })
     }
 
-    return env.ASSETS.fetch(request)
+    // Serve static assets with COOP/COEP headers (required for SharedArrayBuffer)
+    const response = await env.ASSETS.fetch(request)
+    const headers = new Headers(response.headers)
+    headers.set('Cross-Origin-Opener-Policy', 'same-origin')
+    headers.set('Cross-Origin-Embedder-Policy', 'require-corp')
+    headers.set('Cross-Origin-Resource-Policy', 'same-origin')
+    return new Response(response.body, { status: response.status, headers })
   },
 }
