@@ -83,10 +83,15 @@ export default {
 
     // Serve static assets with COOP/COEP headers (required for SharedArrayBuffer)
     const response = await env.ASSETS.fetch(request)
-    const headers = new Headers(response.headers)
-    headers.set('Cross-Origin-Opener-Policy', 'same-origin')
-    headers.set('Cross-Origin-Embedder-Policy', 'require-corp')
-    headers.set('Cross-Origin-Resource-Policy', 'same-origin')
-    return new Response(response.body, { status: response.status, headers })
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: {
+        ...Object.fromEntries(response.headers),
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Embedder-Policy': 'require-corp',
+        'Cross-Origin-Resource-Policy': 'same-origin',
+      },
+    })
   },
 }
