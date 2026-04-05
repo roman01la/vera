@@ -598,7 +598,7 @@ function runLoop(maxCycles?: number): void {
   Atomics.store(pauseFlag, 0, 0)
 
   const UPDATE_INTERVAL_MS = 250
-  const CYCLES_PER_BATCH = isThreaded ? 1_000_000 : 5_000_000  // Smaller batches for threaded (needs message flush)
+  const CYCLES_PER_BATCH = 5_000_000
 
   const runCyclesFn = getExport<(n: number) => number>('sim_run_cycles')
   const evalFn = getExport<() => number>('sim_eval')!
@@ -608,11 +608,10 @@ function runLoop(maxCycles?: number): void {
   let lastUpdate = performance.now()
   let totalCycles = 0
 
-  function runBatch() {
-    if (!running || Atomics.load(pauseFlag, 0) !== 0) {
+  while (running) {
+    if (Atomics.load(pauseFlag, 0) !== 0) {
       paused = true
-      postStateUpdate()
-      return
+      break
     }
 
     let batchCycles = CYCLES_PER_BATCH
@@ -661,14 +660,8 @@ function runLoop(maxCycles?: number): void {
       self.postMessage({ type: 'state', cycleCount, signals })
       lastUpdate = now
     }
-
-    // Schedule next batch — yields the event loop so messages can flush
-    setTimeout(runBatch, 0)
   }
 
-  runBatch()
-
-  // Post final state when paused
   if (paused) {
     postStateUpdate()
   }
