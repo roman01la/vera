@@ -71,9 +71,8 @@ done
 
 # Upload pack files to R2 (served by the worker)
 for f in public/emception/packages/*.pack; do
-  if [ -f "$f" ] && [ ! -f "$f.br" ]; then
-    # Only upload uncompressed packs if no .br version exists
-    key="${f#public/}"
+  if [ -f "$f" ]; then
+    key="packages/$(basename "$f")"
     echo "  Uploading $key ($(du -h "$f" | cut -f1))"
     npx wrangler r2 object put "$R2_BUCKET/$key" --file "$f" --content-type "application/octet-stream" --remote
   fi
