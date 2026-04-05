@@ -43,6 +43,7 @@ export class Pipeline {
   private simulationWasm: WebAssembly.Module | null = null
   private simulationWasmBytes: Uint8Array | null = null
   private simulationJsGlue: string | undefined = undefined
+  private simulationThreaded = false
   private signalMetadata: SignalInfo[] = []
   private callbacks: PipelineCallbacks = {}
 
@@ -175,6 +176,7 @@ export class Pipeline {
       const result = await this.compiler!.compile(allFiles, undefined, onProgress, mode, threads)
       this.simulationWasmBytes = result.wasmBytes
       this.simulationJsGlue = result.jsGlue
+      this.simulationThreaded = result.threaded ?? false
       this.simulationWasm = await WebAssembly.compile(result.wasmBytes.slice().buffer)
       this.setState('idle', 'Compilation complete')
       return this.simulationWasm
@@ -249,7 +251,7 @@ export class Pipeline {
     await this.compile(cppFiles, modelClass, mode, threads)
 
     // Step 4: Load into simulation worker
-    return this.loadSimulation(this.simulationWasmBytes ?? undefined, this.simulationJsGlue)
+    return this.loadSimulation(this.simulationWasmBytes ?? undefined, this.simulationJsGlue, this.simulationThreaded)
   }
 
   /**
@@ -258,7 +260,7 @@ export class Pipeline {
    * @param wasmBytes — Raw WASM bytes. If not provided, will serialize
    *   from the last compiled WebAssembly.Module (not yet supported; pass bytes directly).
    */
-  async loadSimulation(wasmBytes?: Uint8Array, jsGlue?: string): Promise<SimSignalInfo[]> {
+  async loadSimulation(wasmBytes?: Uint8Array, jsGlue?: string, threaded = false): Promise<SimSignalInfo[]> {
     if (!wasmBytes && !this.simulationWasmBytes) {
       throw new Error('No compiled simulation available — call compile() first or provide wasmBytes')
     }
@@ -269,7 +271,7 @@ export class Pipeline {
     const bytes = wasmBytes ?? this.simulationWasmBytes!
     const glue = jsGlue ?? this.simulationJsGlue
     try {
-      const signals = await this.simulation!.load(bytes, glue)
+      const signals = await this.simulation!.load(bytes, glue, threaded)
       this.setState('idle', 'Simulation loaded and ready')
       this.callbacks.onCompiled?.(signals)
       return signals
@@ -290,7 +292,7 @@ export class Pipeline {
     mode: 'debug' | 'release' = 'debug',
   ): Promise<SimSignalInfo[]> {
     await this.compile(cppFiles, modelClass, mode)
-    return this.loadSimulation(this.simulationWasmBytes ?? undefined, this.simulationJsGlue)
+    return this.loadSimulation(this.simulationWasmBytes ?? undefined, this.simulationJsGlue, this.simulationThreaded)
   }
 
   // ── Simulation controls ────────────────────────────────────────

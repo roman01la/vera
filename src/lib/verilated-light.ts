@@ -42,7 +42,9 @@ VerilatedContext::~VerilatedContext() {}
 
 void VerilatedContext::gotFinish(bool flag) VL_MT_SAFE { m_s.m_gotFinish = flag; }
 void VerilatedContext::addModel(const VerilatedModel*) {}
+#if !VL_THREADED
 void VerilatedContext::prepareClone() {}
+#endif
 
 // ── VerilatedModel ───────────────────────────────────────────────
 
@@ -161,6 +163,24 @@ void VerilatedContext::timeunit(int) VL_MT_SAFE {}
 void VerilatedContext::executingFinal(bool) VL_MT_SAFE {}
 
 VerilatedContext::Serialized::Serialized() {}
+
+#if VL_THREADED
+#include "verilated_threads.h"
+// threadPoolp creates/returns the thread pool for multi-threaded simulation
+VerilatedVirtualBase* VerilatedContext::threadPoolp() {
+    if (m_threads == 1) return nullptr;
+    if (!m_threadPool) m_threadPool.reset(new VlThreadPool{this, m_threads - 1});
+    return m_threadPool.get();
+}
+void VerilatedContext::prepareClone() { delete m_threadPool.release(); }
+VerilatedVirtualBase* VerilatedContext::threadPoolpOnClone() {
+    if (VL_UNLIKELY(m_threadPool)) (void)m_threadPool.release();
+    m_threadPool = std::unique_ptr<VlThreadPool>(new VlThreadPool{this, m_threads - 1});
+    return m_threadPool.get();
+}
+
+void Verilated::endOfThreadMTaskGuts(VerilatedEvalMsgQueue*) VL_MT_SAFE {}
+#endif
 
 // ── VerilatedModel methods ──────────────────────────────────────
 

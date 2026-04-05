@@ -40,12 +40,13 @@ export interface CompileRequest {
 export type CompilerResponse =
   | { type: 'ready' }
   | { type: 'progress'; stage: string; message: string }
-  | { type: 'compiled'; wasmBytes: ArrayBuffer; jsGlue?: string }
+  | { type: 'compiled'; wasmBytes: ArrayBuffer; jsGlue?: string; threaded?: boolean }
   | { type: 'error'; message: string; details?: string }
 
 export interface CompileResult {
   wasmBytes: Uint8Array
   jsGlue?: string
+  threaded?: boolean
 }
 
 /** Callback for progress updates during compilation */
@@ -149,6 +150,7 @@ export class EmceptionCompiler {
             resolve({
               wasmBytes: new Uint8Array(msg.wasmBytes),
               jsGlue: msg.jsGlue,
+              threaded: msg.threaded,
             })
             break
           case 'error':

@@ -223,7 +223,9 @@ function readString(ptr: number, len: number): string {
   const buf = getMemoryBuffer()
   if (!buf) return ''
   const bytes = new Uint8Array(buf, ptr, len)
-  return new TextDecoder().decode(bytes)
+  // TextDecoder can't handle SharedArrayBuffer views — copy to regular ArrayBuffer
+  const copy = buf instanceof SharedArrayBuffer ? new Uint8Array(bytes) : bytes
+  return new TextDecoder().decode(copy)
 }
 
 /**
@@ -332,7 +334,8 @@ function buildEmscriptenImports(
       for (let i = 0; i < iovsLen; i++) {
         const ptr = view.getUint32(iovs + i * 8, true)
         const len = view.getUint32(iovs + i * 8 + 4, true)
-        const chunk = new TextDecoder().decode(mem.slice(ptr, ptr + len))
+        const raw = mem.slice(ptr, ptr + len)
+        const chunk = new TextDecoder().decode(raw instanceof SharedArrayBuffer ? new Uint8Array(raw) : raw)
         totalWritten += len
 
         if (fd === 1 || fd === 2) {
