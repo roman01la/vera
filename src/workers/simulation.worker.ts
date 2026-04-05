@@ -598,7 +598,7 @@ function runLoop(maxCycles?: number): void {
   Atomics.store(pauseFlag, 0, 0)
 
   const UPDATE_INTERVAL_MS = 250
-  const CYCLES_PER_BATCH = 5_000_000
+  const CYCLES_PER_BATCH = 10_000_000
 
   const runCyclesFn = getExport<(n: number) => number>('sim_run_cycles')
   const evalFn = getExport<() => number>('sim_eval')!
