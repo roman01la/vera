@@ -49,44 +49,26 @@ export default {
       return new Response('Not found', { status: 404 })
     }
 
+    // Serve .pack requests using pre-compressed .pack.br with Content-Encoding: br
+    // The browser decompresses transparently — no brotli.wasm needed
     if (url.pathname.endsWith('.pack') && !url.pathname.endsWith('.pack.br')) {
       const filename = url.pathname.split('/').pop()!
 
-      // Try single file first (wasm.pack, cpython.pack)
-      const obj = await env.R2.get('packages/' + filename)
-      if (obj) {
-        return new Response(obj.body, { headers: PACK_HEADERS })
-      }
-
-      // Try reassembling chunks (emscripten.pack → emscripten.pack.part.aa + ab + ac + ad)
-      const chunks: ReadableStream[] = []
-      for (const suffix of ['aa', 'ab', 'ac', 'ad', 'ae', 'af']) {
-        const chunk = await env.R2.get(`packages/${filename}.part.${suffix}`)
-        if (!chunk) break
-        chunks.push(chunk.body)
-      }
-
-      if (chunks.length > 0) {
-        // Concatenate all chunk streams into one response
-        let chunkIdx = 0
-        let reader: ReadableStreamDefaultReader | null = null
-        const merged = new ReadableStream({
-          async pull(controller) {
-            while (chunkIdx < chunks.length) {
-              if (!reader) reader = chunks[chunkIdx].getReader()
-              const { done, value } = await reader.read()
-              if (done) {
-                reader = null
-                chunkIdx++
-                continue
-              }
-              controller.enqueue(value)
-              return
-            }
-            controller.close()
+      // Try .pack.br from R2
+      const brObj = await env.R2.get(`packages/${filename}.br`)
+      if (brObj) {
+        return new Response(brObj.body, {
+          headers: {
+            ...PACK_HEADERS,
+            'Content-Encoding': 'br',
           },
         })
-        return new Response(merged, { headers: PACK_HEADERS })
+      }
+
+      // Fall back to uncompressed .pack from R2
+      const obj = await env.R2.get(`packages/${filename}`)
+      if (obj) {
+        return new Response(obj.body, { headers: PACK_HEADERS })
       }
 
       return new Response('Not found', { status: 404 })
