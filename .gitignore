@@ -27,3 +27,4 @@ deploy/
 *.njsproj
 *.sln
 *.sw?
+test-results/
