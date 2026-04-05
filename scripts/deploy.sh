@@ -28,14 +28,13 @@ cp public/wasm/sysroot-lib/*.a "$DEPLOY/wasm/sysroot-lib/" 2>/dev/null || true
 cp -r public/examples "$DEPLOY/examples"
 
 # Copy Emception JS/WASM modules (small files only — no .pack or large .wasm files)
-mkdir -p "$DEPLOY/emception/llvm" "$DEPLOY/emception/binaryen" "$DEPLOY/emception/brotli" \
+mkdir -p "$DEPLOY/emception/llvm" "$DEPLOY/emception/binaryen" \
          "$DEPLOY/emception/cpython" "$DEPLOY/emception/quicknode" "$DEPLOY/emception/wasm-package" \
          "$DEPLOY/emception/packages"
 cp public/emception/*.mjs "$DEPLOY/emception/"
 cp public/emception/llvm/*.mjs "$DEPLOY/emception/llvm/" 2>/dev/null || true
 cp public/emception/binaryen/*.mjs "$DEPLOY/emception/binaryen/" 2>/dev/null || true
-cp public/emception/brotli/*.mjs "$DEPLOY/emception/brotli/" 2>/dev/null || true
-cp public/emception/brotli/*.wasm "$DEPLOY/emception/brotli/" 2>/dev/null || true
+# brotli not needed — packs served uncompressed from R2
 cp public/emception/cpython/*.mjs "$DEPLOY/emception/cpython/" 2>/dev/null || true
 cp public/emception/quicknode/*.mjs "$DEPLOY/emception/quicknode/" 2>/dev/null || true
 cp public/emception/wasm-package/*.mjs "$DEPLOY/emception/wasm-package/" 2>/dev/null || true
