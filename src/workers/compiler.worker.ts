@@ -705,12 +705,25 @@ async function compile(files: CppFile[], extraFlags?: string[], mode: 'debug' | 
 
       // Patch verilated.h: replace std::mutex-based VerilatedMutex with atomics version
       const origVerilatedH = fileSystem.readFile('/verilator/include/verilated.h', { encoding: 'utf8' }) as string
-      const patchedH = origVerilatedH
+      let patchedH = origVerilatedH
         .replace('#include <mutex>\n#include <thread>', VERILATED_H_MUTEX_INCLUDES.trim())
-        .replace(
-          /\/\/\/ Mutex, wrapped to allow[\s\S]*?class VL_CAPABILITY\("mutex"\) VerilatedMutex final \{[\s\S]*?\};/,
-          VERILATED_H_MUTEX_CLASS.trim()
-        )
+
+      // Replace VerilatedMutex class using string search (more robust than regex)
+      const mutexStart = patchedH.indexOf('/// Mutex, wrapped to allow')
+      if (mutexStart >= 0) {
+        const classStart = patchedH.indexOf('class VL_CAPABILITY("mutex") VerilatedMutex final {', mutexStart)
+        if (classStart >= 0) {
+          // Find matching closing }; — count braces
+          let depth = 0
+          let i = patchedH.indexOf('{', classStart)
+          for (; i < patchedH.length; i++) {
+            if (patchedH[i] === '{') depth++
+            if (patchedH[i] === '}') { depth--; if (depth === 0) break; }
+          }
+          const mutexEnd = i + 2 // include '};'
+          patchedH = patchedH.substring(0, mutexStart) + VERILATED_H_MUTEX_CLASS.trim() + patchedH.substring(mutexEnd)
+        }
+      }
       fileSystem.writeFile('/verilator/include/verilated.h', patchedH)
       fileSystem.writeFile('/verilator/include/verilated_threads.h', VERILATED_THREADS_H_WASM)
       fileSystem.writeFile('/verilator/include/verilated_config.h', VERILATED_CONFIG_H_THREADED)
@@ -893,6 +906,7 @@ async function compile(files: CppFile[], extraFlags?: string[], mode: 'debug' | 
         '--export=sim_bench_eval',
         ...(isThreaded ? [
           '--shared-memory',
+          '--no-check-features',        // Sysroot libs lack atomics metadata but work at runtime
           '--import-memory',
           '--max-memory=268435456',
           '--export=wasm_get_thread_count',

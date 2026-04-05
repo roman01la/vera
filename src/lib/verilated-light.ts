@@ -108,6 +108,10 @@ WDataOutP VL_RAND_RESET_W(int obits, WDataOutP outwp) VL_MT_SAFE {
     for (int i = 0; i < VL_WORDS_I(obits); ++i) outwp[i] = 0;
     return outwp;
 }
+WDataOutP VL_ZERO_RESET_W(int obits, WDataOutP outwp) VL_MT_SAFE {
+    for (int i = 0; i < VL_WORDS_I(obits); ++i) outwp[i] = 0;
+    return outwp;
+}
 
 // ── VerilatedSyms ────────────────────────────────────────────────
 
@@ -168,8 +172,9 @@ namespace VlOs {
     unsigned getProcessDefaultParallelism() { return 1; }
 }
 
-// ── Thread pool stub ─────────────────────────────────────────────
+// ── Thread pool stub (only for single-threaded builds) ──────────
 
+#if !VL_THREADED
 extern "C" {
     void _ZN12VlThreadPoolC1EP16VerilatedContextj(void*, unsigned int) {}
     void _ZN12VlThreadPoolC2EP16VerilatedContextj(void*, unsigned int) {}
@@ -177,6 +182,7 @@ extern "C" {
     void _ZN12VlThreadPoolD2Ev(void*) {}
     void _ZN12VlThreadPoolD0Ev(void*) {}
 }
+#endif
 #include <pthread.h>
 #include <sched.h>
 extern "C" {
