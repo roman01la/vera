@@ -270,12 +270,25 @@ async function loadRealEmception(): Promise<void> {
   // thenables and must be awaited.
 
   try {
-    // Emception's .mjs files are served as ES modules via a Vite middleware plugin
-    // (see vite.config.ts serve-emception-modules) which bypasses Vite's public/ restriction.
-    // Load Emception ES modules from the middleware.
-    // We use dynamic import() with absolute URLs. The Vite middleware intercepts
-    // /emception/*.mjs requests and serves them as proper ES modules.
-    // The @vite-ignore comment prevents Vite from transforming these at build time.
+    // Cache large assets (packs, WASM binaries) using the Cache API.
+    // These are immutable build artifacts — safe to cache indefinitely.
+    const CACHE_NAME = 'vera-emception-v1'
+    const origFetch = globalThis.fetch
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.includes('.pack') || url.includes('.wasm')) {
+        const cache = await caches.open(CACHE_NAME)
+        const cached = await cache.match(url)
+        if (cached) return cached
+        const response = await origFetch(input, init)
+        if (response.ok) {
+          cache.put(url, response.clone())
+        }
+        return response
+      }
+      return origFetch(input, init)
+    }
+
     const origin = self.location.origin
     const [FileSystemModule, LlvmBoxModule, BinaryenBoxModule]: [any, any, any] = // eslint-disable-line
       await Promise.all([
