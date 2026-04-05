@@ -147,11 +147,10 @@ export class EmceptionCompiler {
         switch (msg.type) {
           case 'compiled':
             this.worker?.removeEventListener('message', handler)
-            console.log('[emception-api] compiled msg.threaded =', msg.threaded, 'keys:', Object.keys(msg))
             resolve({
               wasmBytes: new Uint8Array(msg.wasmBytes),
               jsGlue: msg.jsGlue,
-              threaded: (msg as any).threaded,
+              threaded: msg.threaded,
             })
             break
           case 'error':

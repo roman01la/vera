@@ -883,11 +883,7 @@ self.onmessage = async (e: MessageEvent) => {
                     if (imports.env) imports.env.memory = memory;
 
                     const instance = await WebAssembly.instantiate(wasmModule, imports);
-                    // Report diagnostics before entering the blocking loop
-                    const slotAddr = instance.exports.wasm_debug_slot_addr ? instance.exports.wasm_debug_slot_addr() : -1;
-                    const numWorkers = instance.exports.wasm_debug_num_workers ? instance.exports.wasm_debug_num_workers() : -1;
-                    const slotStatus = instance.exports.wasm_debug_slot_status ? instance.exports.wasm_debug_slot_status(threadId) : -1;
-                    self.postMessage({ type: 'started', threadId, slotAddr, numWorkers, slotStatus });
+                    self.postMessage({ type: 'started', threadId });
 
                     // Call wasm_thread_entry — blocks until shutdown
                     instance.exports.wasm_thread_entry(threadId);
@@ -911,7 +907,7 @@ self.onmessage = async (e: MessageEvent) => {
                 w.onmessage = (ev) => {
                   if (ev.data.type === 'started') {
                     started++
-                    self.postMessage({ type: 'display', text: `[sim] Thread worker ${ev.data.threadId} started: slotAddr=${ev.data.slotAddr}, numWorkers=${ev.data.numWorkers}, status=${ev.data.slotStatus}` })
+                    self.postMessage({ type: 'display', text: `[sim] Thread worker ${ev.data.threadId} started (${started}/${nThreads})` })
                     if (started >= nThreads) resolve()
                   } else if (ev.data.type === 'error') {
                     self.postMessage({ type: 'display', text: `[sim] Thread worker ${ev.data.threadId} error: ${ev.data.message}` })
@@ -940,14 +936,6 @@ self.onmessage = async (e: MessageEvent) => {
           } else {
             throw e
           }
-        }
-
-        // Debug: report main thread's view of task slots
-        if (isThreaded) {
-          const mainSlotAddr = callExport('wasm_debug_slot_addr')
-          const mainNumWorkers = callExport('wasm_debug_num_workers')
-          const mainSlotStatus = callExport('wasm_debug_slot_status', 0)
-          self.postMessage({ type: 'display', text: `[sim] Main thread: slotAddr=${mainSlotAddr}, numWorkers=${mainNumWorkers}, slot0.status=${mainSlotStatus}` })
         }
 
         // Query signals
