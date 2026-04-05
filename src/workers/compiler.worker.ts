@@ -773,6 +773,7 @@ async function compile(files: CppFile[], extraFlags?: string[], mode: 'debug' | 
       ]
 
       // Compile each .cpp to .o (with caching, parallel when possible)
+      const cacheMode = mode + (isThreaded ? '-threaded' : '')
       const objectFiles: string[] = []
       const toCompile: Array<{ cppPath: string; objPath: string; baseName: string; contentHash: string }> = []
 
@@ -785,7 +786,7 @@ async function compile(files: CppFile[], extraFlags?: string[], mode: 'debug' | 
         const contentHash = hashContent(sourceContent)
         const cached = objCache.get(cppPath)
 
-        if (cached && cached.contentHash === contentHash && cached.mode === mode) {
+        if (cached && cached.contentHash === contentHash && cached.mode === cacheMode) {
           continue // Cache hit
         }
         toCompile.push({ cppPath, objPath, baseName, contentHash })
@@ -842,7 +843,7 @@ async function compile(files: CppFile[], extraFlags?: string[], mode: 'debug' | 
               .then((objData) => {
                 // Write the .o back to our main filesystem for linking
                 fileSystem!.writeFile(objPath, objData)
-                objCache.set(cppPath, { contentHash, mode })
+                objCache.set(cppPath, { contentHash, mode: cacheMode })
                 postProgress('compile', `Compiled ${baseName}`)
               })
               .catch((err) => {
@@ -873,7 +874,7 @@ async function compile(files: CppFile[], extraFlags?: string[], mode: 'debug' | 
             objCache.delete(cppPath)
             return
           }
-          objCache.set(cppPath, { contentHash, mode })
+          objCache.set(cppPath, { contentHash, mode: cacheMode })
         }
       }
 

@@ -277,6 +277,9 @@ public:
     int numThreads() const { return static_cast<int>(m_workers.size()); }
     std::string numaStatus() const { return m_numaStatus; }
     VlWorkerThread* workerp(int index) {
+        if (index < 0 || index >= static_cast<int>(m_workers.size())) {
+            printf("[threading] workerp(%d) FAIL: m_workers.size()=%zu\\n", index, m_workers.size());
+        }
         assert(index >= 0);
         assert(index < static_cast<int>(m_workers.size()));
         return m_workers[index];

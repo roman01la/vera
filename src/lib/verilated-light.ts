@@ -161,6 +161,10 @@ void Verilated::overWidthError(const char* sigName) VL_MT_SAFE {
 
 void VerilatedContext::timeunit(int) VL_MT_SAFE {}
 void VerilatedContext::executingFinal(bool) VL_MT_SAFE {}
+void VerilatedContext::threads(unsigned n) VL_MT_SAFE {
+    if (n == 0) return;
+    m_threads = n;
+}
 
 VerilatedContext::Serialized::Serialized() {}
 
@@ -168,8 +172,12 @@ VerilatedContext::Serialized::Serialized() {}
 #include "verilated_threads.h"
 // threadPoolp creates/returns the thread pool for multi-threaded simulation
 VerilatedVirtualBase* VerilatedContext::threadPoolp() {
+    printf("[threading] threadPoolp: m_threads=%u, pool=%p\\n", m_threads, m_threadPool.get());
     if (m_threads == 1) return nullptr;
-    if (!m_threadPool) m_threadPool.reset(new VlThreadPool{this, m_threads - 1});
+    if (!m_threadPool) {
+        printf("[threading] Creating VlThreadPool with %u workers\\n", m_threads - 1);
+        m_threadPool.reset(new VlThreadPool{this, m_threads - 1});
+    }
     return m_threadPool.get();
 }
 void VerilatedContext::prepareClone() { delete m_threadPool.release(); }

@@ -38,6 +38,7 @@ export function generateHarness(options: HarnessOptions): string {
     resetActiveLow = false,
     enableTracing = true,
     resetCycles = 5,
+    threads = 0,
   } = options
 
   const className = `V${moduleName}`
@@ -226,7 +227,7 @@ void sim_init() {
         delete contextp;
     }
     contextp = new VerilatedContext;
-${tracingInit}
+${threads > 0 ? `    contextp->threads(${threads});\n` : ''}${tracingInit}
     top = new ${className}{contextp, "TOP"};
 
     sim_time = 0;

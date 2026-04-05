@@ -384,9 +384,12 @@ function buildEmscriptenImports(
     __cxa_atexit: () => 0,
     __cxa_thread_atexit: () => 0,
     __cxa_pure_virtual: () => { throw new Error('pure virtual call') },
-    __assert_fail: (_cond: number, _file: number, line: number, _func: number) => {
-      self.postMessage({ type: 'display', text: `[sim] assert failed at line ${line}` })
-      throw new Error(`assert failed`)
+    __assert_fail: (condPtr: number, filePtr: number, line: number, funcPtr: number) => {
+      const cond = condPtr ? readString(condPtr, 200).split('\0')[0] : '?'
+      const file = filePtr ? readString(filePtr, 200).split('\0')[0] : '?'
+      const func = funcPtr ? readString(funcPtr, 200).split('\0')[0] : '?'
+      self.postMessage({ type: 'display', text: `[sim] ASSERT FAILED: ${cond} at ${file}:${line} in ${func}` })
+      throw new Error(`assert failed: ${cond}`)
     },
     __dynamic_cast: (_ptr: number) => _ptr, // simplified: just return the pointer
 
