@@ -68,18 +68,19 @@ for f in public/emception/llvm/llvm-box.wasm public/emception/binaryen/binaryen-
   fi
 done
 
-# Upload pack files to R2 (served by the worker)
-# Skip files >300MB (wrangler upload limit) — upload those manually via dashboard
+# Upload pack files to R2
+R2_ENDPOINT="https://b49f562ad79d2cfcb9148a2427ee2454.r2.cloudflarestorage.com"
 for f in public/emception/packages/*.pack; do
   if [ -f "$f" ]; then
-    size=$(stat -f%z "$f" 2>/dev/null || stat -c%s "$f" 2>/dev/null)
-    if [ "$size" -gt 314572800 ]; then
-      echo "  Skipping $(basename "$f") ($(du -h "$f" | cut -f1) > 300MB limit, upload via R2 dashboard)"
-      continue
-    fi
     key="packages/$(basename "$f")"
+    size=$(stat -f%z "$f" 2>/dev/null || stat -c%s "$f" 2>/dev/null)
     echo "  Uploading $key ($(du -h "$f" | cut -f1))"
-    npx wrangler r2 object put "$R2_BUCKET/$key" --file "$f" --content-type "application/octet-stream" --remote
+    if [ "$size" -gt 314572800 ]; then
+      # Large files: use S3 multipart upload
+      aws s3 cp "$f" "s3://$R2_BUCKET/$key" --endpoint-url "$R2_ENDPOINT" --profile r2
+    else
+      npx wrangler r2 object put "$R2_BUCKET/$key" --file "$f" --content-type "application/octet-stream" --remote
+    fi
   fi
 done
 
