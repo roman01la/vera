@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEPLOY="$ROOT/deploy"
 R2_BUCKET="vera-assets"
+R2_ENDPOINT="https://b49f562ad79d2cfcb9148a2427ee2454.r2.cloudflarestorage.com"
 
 echo "=== Building Vera for production ==="
 cd "$ROOT"
@@ -13,10 +14,8 @@ echo "=== Assembling deploy directory ==="
 rm -rf "$DEPLOY"
 mkdir -p "$DEPLOY"
 
-# Copy Vite build output
 cp -r dist/* "$DEPLOY/"
 
-# Copy WASM artifacts (Verilator binary + sysroot libs + headers bundle)
 mkdir -p "$DEPLOY/wasm/sysroot-lib"
 cp public/wasm/verilator_bin.js "$DEPLOY/wasm/"
 cp public/wasm/verilator_bin.wasm "$DEPLOY/wasm/"
@@ -24,65 +23,42 @@ cp public/wasm/verilator_bin.data "$DEPLOY/wasm/"
 cp public/wasm/verilator-headers.json "$DEPLOY/wasm/"
 cp public/wasm/sysroot-lib/*.a "$DEPLOY/wasm/sysroot-lib/" 2>/dev/null || true
 
-# Copy example files
 cp -r public/examples "$DEPLOY/examples"
 
-# Copy Emception JS/WASM modules (small files only — no .pack or large .wasm files)
 mkdir -p "$DEPLOY/emception/llvm" "$DEPLOY/emception/binaryen" \
          "$DEPLOY/emception/cpython" "$DEPLOY/emception/quicknode" "$DEPLOY/emception/wasm-package" \
          "$DEPLOY/emception/packages"
 cp public/emception/*.mjs "$DEPLOY/emception/"
 cp public/emception/llvm/*.mjs "$DEPLOY/emception/llvm/" 2>/dev/null || true
 cp public/emception/binaryen/*.mjs "$DEPLOY/emception/binaryen/" 2>/dev/null || true
-# brotli not needed — packs served uncompressed from R2
 cp public/emception/cpython/*.mjs "$DEPLOY/emception/cpython/" 2>/dev/null || true
 cp public/emception/quicknode/*.mjs "$DEPLOY/emception/quicknode/" 2>/dev/null || true
 cp public/emception/wasm-package/*.mjs "$DEPLOY/emception/wasm-package/" 2>/dev/null || true
 cp public/emception/wasm-package/*.wasm "$DEPLOY/emception/wasm-package/" 2>/dev/null || true
+cp public/emception/packages/*.pack.br "$DEPLOY/emception/packages/" 2>/dev/null || true
 
-# Copy only .pack.br files (compressed) — NOT the uncompressed .pack files
-cp public/emception/packages/*.pack.br "$DEPLOY/emception/packages/"
+# Remove files >25MB from deploy (Cloudflare Workers asset limit)
+echo "=== Removing large files from deploy ==="
+find "$DEPLOY" -type f -size +25M -exec sh -c 'echo "  $(du -h "$1" | cut -f1) $(basename "$1")"; rm "$1"' _ {} \;
 
-# Remove files >25MB from deploy (Cloudflare Workers asset limit) — these go to R2
-echo "=== Removing large files from deploy (will upload to R2) ==="
-LARGE_FILES=()
-while IFS= read -r f; do
-  LARGE_FILES+=("$f")
-  echo "  Removing $(du -h "$f" | cut -f1) $(basename "$f")"
-  rm "$f"
-done < <(find "$DEPLOY" -type f -size +25M)
-
-echo "=== Deploy directory ready ==="
+echo "=== Deploy directory ==="
 du -sh "$DEPLOY"
-find "$DEPLOY" -type f | wc -l
-echo "files"
+echo "$(find "$DEPLOY" -type f | wc -l) files"
 
 echo ""
-echo "=== Uploading large files to R2 ==="
-# Upload WASM binaries to R2 (>25MB assets)
-for f in public/emception/llvm/llvm-box.wasm public/emception/binaryen/binaryen-box.wasm; do
-  if [ -f "$f" ]; then
-    key="${f#public/}"
-    echo "  Uploading $key ($(du -h "$f" | cut -f1))"
-    npx wrangler r2 object put "$R2_BUCKET/$key" --file "$f" --content-type "application/wasm" --remote
-  fi
-done
+echo "=== Syncing R2 assets ==="
+# Use aws s3 sync — only uploads changed files
+aws s3 sync public/emception/llvm/ "s3://$R2_BUCKET/emception/llvm/" \
+  --endpoint-url "$R2_ENDPOINT" --profile r2 \
+  --exclude "*" --include "*.wasm" --size-only
 
-# Upload pack files to R2
-R2_ENDPOINT="https://b49f562ad79d2cfcb9148a2427ee2454.r2.cloudflarestorage.com"
-for f in public/emception/packages/*.pack; do
-  if [ -f "$f" ]; then
-    key="packages/$(basename "$f")"
-    size=$(stat -f%z "$f" 2>/dev/null || stat -c%s "$f" 2>/dev/null)
-    echo "  Uploading $key ($(du -h "$f" | cut -f1))"
-    if [ "$size" -gt 314572800 ]; then
-      # Large files: use S3 multipart upload
-      aws s3 cp "$f" "s3://$R2_BUCKET/$key" --endpoint-url "$R2_ENDPOINT" --profile r2
-    else
-      npx wrangler r2 object put "$R2_BUCKET/$key" --file "$f" --content-type "application/octet-stream" --remote
-    fi
-  fi
-done
+aws s3 sync public/emception/binaryen/ "s3://$R2_BUCKET/emception/binaryen/" \
+  --endpoint-url "$R2_ENDPOINT" --profile r2 \
+  --exclude "*" --include "*.wasm" --size-only
+
+aws s3 sync public/emception/packages/ "s3://$R2_BUCKET/packages/" \
+  --endpoint-url "$R2_ENDPOINT" --profile r2 \
+  --exclude "*" --include "*.pack" --size-only
 
 echo ""
 echo "=== Deploying to Cloudflare ==="

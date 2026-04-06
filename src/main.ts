@@ -22,7 +22,7 @@ const fillEl = overlay.querySelector('.preload-bar-fill') as HTMLElement
 
 preloadAssets((p) => {
   const pct = Math.round((p.loaded / p.total) * 100)
-  statusEl.textContent = p.done ? 'Ready' : p.currentAsset
+  statusEl.textContent = p.done ? 'Ready' : (p.bytes ? `${p.currentAsset} — ${p.bytes}` : p.currentAsset)
   fillEl.style.width = pct + '%'
 
   if (p.done) {
