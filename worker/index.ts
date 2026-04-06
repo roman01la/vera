@@ -49,14 +49,41 @@ export default {
       return new Response('Not found', { status: 404 })
     }
 
-    // Serve .pack files from R2 (uncompressed — browser's brotli decompression
-    // of Content-Encoding: br doesn't work reliably in Web Worker fetch contexts)
+    // Serve .pack files from R2
     if (url.pathname.endsWith('.pack') && !url.pathname.endsWith('.pack.br')) {
       const filename = url.pathname.split('/').pop()!
+
+      // Try single file first
       const obj = await env.R2.get(`packages/${filename}`)
       if (obj) {
         return new Response(obj.body, { headers: PACK_HEADERS })
       }
+
+      // Try reassembling chunks (emscripten.pack → split into 100MB parts)
+      const chunks: ReadableStream[] = []
+      for (const suffix of ['aa', 'ab', 'ac', 'ad', 'ae', 'af']) {
+        const chunk = await env.R2.get(`packages/${filename}.part.${suffix}`)
+        if (!chunk) break
+        chunks.push(chunk.body)
+      }
+      if (chunks.length > 0) {
+        let idx = 0
+        let reader: ReadableStreamDefaultReader | null = null
+        const merged = new ReadableStream({
+          async pull(controller) {
+            while (idx < chunks.length) {
+              if (!reader) reader = chunks[idx].getReader()
+              const { done, value } = await reader.read()
+              if (done) { reader = null; idx++; continue }
+              controller.enqueue(value)
+              return
+            }
+            controller.close()
+          },
+        })
+        return new Response(merged, { headers: PACK_HEADERS })
+      }
+
       return new Response('Not found', { status: 404 })
     }
 
