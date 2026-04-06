@@ -276,14 +276,16 @@ async function loadRealEmception(): Promise<void> {
     const CACHE_NAME = 'vera-emception-v1'
     const origFetch = globalThis.fetch
     globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (url.includes('.pack') || url.includes('.wasm')) {
+      const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (rawUrl.includes('.pack') || rawUrl.includes('.wasm')) {
+        // Resolve relative URLs against origin (not worker script URL) to match preloader cache keys
+        const cacheKey = new URL(rawUrl, self.location.origin).href
         const cache = await caches.open(CACHE_NAME)
-        const cached = await cache.match(url)
+        const cached = await cache.match(cacheKey)
         if (cached) return cached
         const response = await origFetch(input, init)
         if (response.ok) {
-          cache.put(url, response.clone())
+          cache.put(cacheKey, response.clone())
         }
         return response
       }

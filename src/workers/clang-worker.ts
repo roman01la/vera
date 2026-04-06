@@ -35,14 +35,15 @@ self.onmessage = async (e: MessageEvent) => {
         // Cache large assets (.pack, .wasm) via Cache API
         const origFetch = globalThis.fetch
         globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-          const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-          if (url.includes('.pack') || url.includes('.wasm')) {
+          const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+          if (rawUrl.includes('.pack') || rawUrl.includes('.wasm')) {
+            const cacheKey = new URL(rawUrl, self.location.origin).href
             const cache = await caches.open('vera-emception-v1')
-            const cached = await cache.match(url)
+            const cached = await cache.match(cacheKey)
             if (cached) return cached
             const response = await origFetch(input, init)
             if (response.ok) {
-              cache.put(url, response.clone())
+              cache.put(cacheKey, response.clone())
             }
             return response
           }
