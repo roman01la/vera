@@ -32,6 +32,23 @@ self.onmessage = async (e: MessageEvent) => {
       try {
         const origin = msg.origin as string
 
+        // Cache large assets (.pack, .wasm) via Cache API
+        const origFetch = globalThis.fetch
+        globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+          if (url.includes('.pack') || url.includes('.wasm')) {
+            const cache = await caches.open('vera-emception-v1')
+            const cached = await cache.match(url)
+            if (cached) return cached
+            const response = await origFetch(input, init)
+            if (response.ok) {
+              cache.put(url, response.clone())
+            }
+            return response
+          }
+          return origFetch(input, init)
+        }
+
         // Load Emception modules
         const [FileSystemModule, LlvmBoxModule] = await Promise.all([
           import(/* @vite-ignore */ `${origin}/emception/FileSystem.mjs`),

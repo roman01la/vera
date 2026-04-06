@@ -272,6 +272,7 @@ async function loadRealEmception(): Promise<void> {
   try {
     // Cache large assets (packs, WASM binaries) using the Cache API.
     // These are immutable build artifacts — safe to cache indefinitely.
+    // Cache large assets (.pack, .wasm) via Cache API — persistent across reloads
     const CACHE_NAME = 'vera-emception-v1'
     const origFetch = globalThis.fetch
     globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
