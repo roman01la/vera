@@ -272,20 +272,27 @@ async function loadRealEmception(): Promise<void> {
   try {
     // Cache large assets (packs, WASM binaries) using the Cache API.
     // These are immutable build artifacts — safe to cache indefinitely.
-    // Cache large assets (.pack, .wasm) via Cache API — persistent across reloads
+    // Serve large assets from OPFS, smaller ones from Cache API
+    const { opfsRead } = await import('../lib/opfs-store')
     const CACHE_NAME = 'vera-emception-v1'
     const origFetch = globalThis.fetch
     globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (rawUrl.includes('.pack') || rawUrl.includes('.wasm')) {
-        // Resolve relative URLs against origin (not worker script URL) to match preloader cache keys
-        const cacheKey = new URL(rawUrl, self.location.origin).href
+        // Try OPFS first (for large files)
+        const urlObj = new URL(rawUrl, self.location.origin)
+        const opfsResponse = await opfsRead(urlObj.pathname)
+        if (opfsResponse) return opfsResponse
+
+        // Then Cache API (for smaller files)
         const cache = await caches.open(CACHE_NAME)
-        const cached = await cache.match(cacheKey)
+        const cached = await cache.match(urlObj.href)
         if (cached) return cached
+
+        // Fall through to network
         const response = await origFetch(input, init)
         if (response.ok) {
-          cache.put(cacheKey, response.clone())
+          cache.put(urlObj.href, response.clone())
         }
         return response
       }

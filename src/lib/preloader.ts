@@ -1,9 +1,13 @@
 /**
- * Preloads and caches all heavy assets (packs, WASM binaries, sysroot libs)
- * before the app starts. Shows a loading overlay with progress.
+ * Preloads heavy assets before the app starts.
+ * - Small files (<10MB) → Cache API
+ * - Large files (>10MB) → OPFS (Cache API can fail/be slow on huge files)
  */
 
+import { opfsHas, opfsWriteStream } from './opfs-store'
+
 const CACHE_NAME = 'vera-emception-v1'
+const OPFS_THRESHOLD_MB = 10
 
 // Ordered small → large so progress bar moves early
 const ASSETS = [
@@ -28,7 +32,7 @@ export interface PreloadProgress {
   loaded: number
   total: number
   currentAsset: string
-  bytes?: string  // e.g. "45.2 / 375 MB"
+  bytes?: string
   done: boolean
 }
 
@@ -40,11 +44,22 @@ export async function preloadAssets(
   let loaded = 0
 
   for (const asset of ASSETS) {
-    const cached = await cache.match(asset.url)
-    if (cached) {
-      loaded++
-      onProgress({ loaded, total, currentAsset: asset.label + ' (cached)', done: false })
-      continue
+    const useOpfs = asset.size > OPFS_THRESHOLD_MB
+
+    // Check if already stored
+    if (useOpfs) {
+      if (await opfsHas(asset.url)) {
+        loaded++
+        onProgress({ loaded, total, currentAsset: asset.label + ' (cached)', done: false })
+        continue
+      }
+    } else {
+      const cached = await cache.match(asset.url)
+      if (cached) {
+        loaded++
+        onProgress({ loaded, total, currentAsset: asset.label + ' (cached)', done: false })
+        continue
+      }
     }
 
     onProgress({ loaded, total, currentAsset: asset.label, done: false })
@@ -52,24 +67,11 @@ export async function preloadAssets(
     try {
       const response = await fetch(asset.url)
       if (response.ok) {
-        if (asset.size > 10 && response.body) {
-          // Stream large files with byte progress
-          const reader = response.body.getReader()
-          const chunks: Uint8Array[] = []
-          let received = 0
-          while (true) {
-            const { done: streamDone, value } = await reader.read()
-            if (streamDone) break
-            chunks.push(value)
-            received += value.length
+        if (useOpfs) {
+          await opfsWriteStream(asset.url, response, (received) => {
             const mb = (received / 1048576).toFixed(0)
             onProgress({ loaded, total, currentAsset: asset.label, bytes: `${mb} / ${asset.size} MB`, done: false })
-          }
-          // Reconstruct response for caching
-          const body = new Blob(chunks)
-          await cache.put(asset.url, new Response(body, {
-            headers: response.headers,
-          }))
+          })
         } else {
           await cache.put(asset.url, response)
         }

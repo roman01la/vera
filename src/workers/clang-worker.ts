@@ -32,18 +32,23 @@ self.onmessage = async (e: MessageEvent) => {
       try {
         const origin = msg.origin as string
 
-        // Cache large assets (.pack, .wasm) via Cache API
+        // Serve large assets from OPFS, smaller from Cache API
+        const { opfsRead } = await import('../lib/opfs-store')
         const origFetch = globalThis.fetch
         globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
           const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
           if (rawUrl.includes('.pack') || rawUrl.includes('.wasm')) {
-            const cacheKey = new URL(rawUrl, self.location.origin).href
+            const urlObj = new URL(rawUrl, self.location.origin)
+            const opfsResponse = await opfsRead(urlObj.pathname)
+            if (opfsResponse) return opfsResponse
+
             const cache = await caches.open('vera-emception-v1')
-            const cached = await cache.match(cacheKey)
+            const cached = await cache.match(urlObj.href)
             if (cached) return cached
+
             const response = await origFetch(input, init)
             if (response.ok) {
-              cache.put(cacheKey, response.clone())
+              cache.put(urlObj.href, response.clone())
             }
             return response
           }
