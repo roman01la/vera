@@ -59,8 +59,12 @@ self.onmessage = async (e: MessageEvent) => {
         const FileSystemModule = await import('../emception/FileSystem.mjs' as string)
         const LlvmBoxModule = await import('../emception/LlvmBoxProcess.mjs' as string)
 
+        // Pre-fetch wasm-package.wasm (needed by FileSystem) — locateFile doesn't work in bundled mode
+        const wpResp = await fetch(`${origin}/emception/wasm-package/wasm-package.wasm`)
+        const wpBin = wpResp.ok ? new Uint8Array(await wpResp.arrayBuffer()) : undefined
+
         // Create filesystem
-        emFS = await new FileSystemModule.default()
+        emFS = await new FileSystemModule.default(wpBin ? { wasmBinary: wpBin } : {})
 
         // Set up lazy packs
         const packUrls: Record<string, string> = {

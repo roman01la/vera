@@ -1,0 +1,13 @@
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g clip-path="url(#clip0_2070_3)">
+<rect width="64" height="64" fill="#4ED6FF"/>
+<circle cx="32" cy="51" r="25" fill="#FF8800"/>
+<path d="M25.388 49.3L15 15H25.731L31.856 39.451H32.346L38.52 15H49.202L38.814 49.3H25.388Z" fill="black"/>
+</g>
+<defs>
+<clipPath id="clip0_2070_3">
+<rect width="64" height="64" fill="white"/>
+</clipPath>
+</defs>
+</svg>
+

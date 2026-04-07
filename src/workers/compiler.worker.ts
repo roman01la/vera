@@ -304,10 +304,26 @@ async function loadRealEmception(): Promise<void> {
     const LlvmBoxProcessClass = (await import('../emception/LlvmBoxProcess.mjs' as string)).default
     const BinaryenBoxProcessClass = (await import('../emception/BinaryenBoxProcess.mjs' as string)).default
 
-    // Step 1: Create the shared virtual filesystem
+    // Pre-fetch Emscripten module WASM binaries (locateFile doesn't work in bundled mode)
+    postProgress('init', 'Loading WASM binaries...')
+    const fetchBin = async (url: string): Promise<Uint8Array | undefined> => {
+      try {
+        const r = await fetch(url)
+        return r.ok ? new Uint8Array(await r.arrayBuffer()) : undefined
+      } catch { return undefined }
+    }
+    const [wasmPackageBinary, llvmWasmBinary, binaryenWasmBinary] = await Promise.all([
+      fetchBin('/emception/wasm-package/wasm-package.wasm'),
+      fetchBin('/wasm/llvm-box.wasm'),
+      fetchBin('/emception/binaryen/binaryen-box.wasm'),
+    ])
+
+    // Step 1: Create the shared virtual filesystem (wasm-package.wasm needed)
     postProgress('init', 'Initializing Emception virtual filesystem...')
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const emFS: any = await new FileSystemClass()
+    const emFS: any = await new FileSystemClass(
+      wasmPackageBinary ? { wasmBinary: wasmPackageBinary } : {}
+    )
 
     // Step 2: Set up lazy-loaded pack folders
     // Pack URLs use .pack extension — the Vite middleware serves the pre-compressed
@@ -371,18 +387,6 @@ async function loadRealEmception(): Promise<void> {
       FS: emFS.FS,
       onrunprocess: () => ({ returncode: 1, stdout: '', stderr: 'Sub-process not supported' }),
     }
-
-    // Load LLVM 19 WASM binary via fetch (bypasses virtual FS issues)
-    let llvmWasmBinary: Uint8Array | undefined
-    let binaryenWasmBinary: Uint8Array | undefined
-    try {
-      const [llvmResp, binResp] = await Promise.all([
-        fetch('/wasm/llvm-box.wasm'),
-        fetch('/wasm/binaryen-box.wasm'),
-      ])
-      if (llvmResp.ok) llvmWasmBinary = new Uint8Array(await llvmResp.arrayBuffer())
-      if (binResp.ok) binaryenWasmBinary = new Uint8Array(await binResp.arrayBuffer())
-    } catch { /* fall back to pack version */ }
 
     const llvm = await new LlvmBoxProcessClass({
       ...processConfig,

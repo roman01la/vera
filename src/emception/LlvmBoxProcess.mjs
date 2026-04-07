@@ -8,7 +8,8 @@ const tool_mapping = {
 
 export default class LlvmBoxProcess extends BoxProcess {
     constructor(opts) {
-        const wasmBinary = opts.FS.readFile("/wasm/llvm-box.wasm");
+        // Prefer pre-fetched wasmBinary; fall back to virtual FS read
+        const wasmBinary = opts.wasmBinary || opts.FS.readFile("/wasm/llvm-box.wasm");
         super(LlvmBoxModule, { ...opts, wasmBinary, tool_mapping });
     }
 };
