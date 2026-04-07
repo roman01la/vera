@@ -75,8 +75,11 @@ export async function opfsRead(urlPath: string): Promise<Response | null> {
   try {
     const handle = await dir.getFileHandle(pathToKey(urlPath))
     const file = await handle.getFile()
+    const contentType = urlPath.endsWith('.wasm')
+      ? 'application/wasm'
+      : 'application/octet-stream'
     return new Response(file, {
-      headers: { 'Content-Type': 'application/octet-stream' },
+      headers: { 'Content-Type': contentType },
     })
   } catch {
     return null
