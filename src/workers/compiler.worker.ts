@@ -16,6 +16,18 @@
  *     { type: 'error', message: string, details?: string }
  */
 
+// Static imports — bundled into the worker by Vite
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore
+import FileSystemClass from '../emception/FileSystem.mjs'
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore
+import LlvmBoxProcessClass from '../emception/LlvmBoxProcess.mjs'
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore
+import BinaryenBoxProcessClass from '../emception/BinaryenBoxProcess.mjs'
+import { opfsRead } from '../lib/opfs-store'
+
 // ---- Types ----
 
 interface CppFile {
@@ -270,10 +282,7 @@ async function loadRealEmception(): Promise<void> {
   // thenables and must be awaited.
 
   try {
-    // Cache large assets (packs, WASM binaries) using the Cache API.
-    // These are immutable build artifacts — safe to cache indefinitely.
     // Serve large assets from OPFS, smaller ones from Cache API
-    const { opfsRead } = await import('../lib/opfs-store')
     const CACHE_NAME = 'vera-emception-v1'
     const origFetch = globalThis.fetch
     globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -298,11 +307,6 @@ async function loadRealEmception(): Promise<void> {
       }
       return origFetch(input, init)
     }
-
-    // Statically imported — bundled into the worker by Vite
-    const FileSystemClass = (await import('../emception/FileSystem.mjs' as string)).default
-    const LlvmBoxProcessClass = (await import('../emception/LlvmBoxProcess.mjs' as string)).default
-    const BinaryenBoxProcessClass = (await import('../emception/BinaryenBoxProcess.mjs' as string)).default
 
     // Pre-fetch Emscripten module WASM binaries (locateFile doesn't work in bundled mode)
     postProgress('init', 'Loading WASM binaries...')

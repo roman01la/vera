@@ -18,6 +18,15 @@
 /// <reference lib="webworker" />
 declare const self: DedicatedWorkerGlobalScope
 
+// Static imports — bundled into the worker by Vite
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore
+import FileSystemModule from '../emception/FileSystem.mjs'
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore
+import LlvmBoxModule from '../emception/LlvmBoxProcess.mjs'
+import { opfsRead } from '../lib/opfs-store'
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let emFS: any = null
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -33,7 +42,6 @@ self.onmessage = async (e: MessageEvent) => {
         const origin = msg.origin as string
 
         // Serve large assets from OPFS, smaller from Cache API
-        const { opfsRead } = await import('../lib/opfs-store')
         const origFetch = globalThis.fetch
         globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
           const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
@@ -55,16 +63,12 @@ self.onmessage = async (e: MessageEvent) => {
           return origFetch(input, init)
         }
 
-        // Load Emception modules (bundled by Vite)
-        const FileSystemModule = await import('../emception/FileSystem.mjs' as string)
-        const LlvmBoxModule = await import('../emception/LlvmBoxProcess.mjs' as string)
-
         // Pre-fetch wasm-package.wasm (needed by FileSystem) — locateFile doesn't work in bundled mode
         const wpResp = await fetch(`${origin}/emception/wasm-package/wasm-package.wasm`)
         const wpBin = wpResp.ok ? new Uint8Array(await wpResp.arrayBuffer()) : undefined
 
         // Create filesystem
-        emFS = await new FileSystemModule.default(wpBin ? { wasmBinary: wpBin } : {})
+        emFS = await new FileSystemModule(wpBin ? { wasmBinary: wpBin } : {})
 
         // Set up lazy packs
         const packUrls: Record<string, string> = {
@@ -128,7 +132,7 @@ self.onmessage = async (e: MessageEvent) => {
 
         // Create llvm-box instance
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        clangTool = await new LlvmBoxModule.default({
+        clangTool = await new LlvmBoxModule({
           FS: emFS.FS,
           onrunprocess: () => ({ returncode: 1, stdout: '', stderr: 'Not supported' }),
           ...(wasmBinary ? { wasmBinary } : {}),
