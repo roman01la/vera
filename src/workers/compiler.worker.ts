@@ -299,17 +299,10 @@ async function loadRealEmception(): Promise<void> {
       return origFetch(input, init)
     }
 
-    const origin = self.location.origin
-    const [FileSystemModule, LlvmBoxModule, BinaryenBoxModule]: [any, any, any] = // eslint-disable-line
-      await Promise.all([
-        import(/* @vite-ignore */ `${origin}/emception/FileSystem.mjs`),
-        import(/* @vite-ignore */ `${origin}/emception/LlvmBoxProcess.mjs`),
-        import(/* @vite-ignore */ `${origin}/emception/BinaryenBoxProcess.mjs`),
-      ])
-
-    const FileSystemClass = FileSystemModule.default
-    const LlvmBoxProcessClass = LlvmBoxModule.default
-    const BinaryenBoxProcessClass = BinaryenBoxModule.default
+    // Statically imported — bundled into the worker by Vite
+    const FileSystemClass = (await import('../emception/FileSystem.mjs' as string)).default
+    const LlvmBoxProcessClass = (await import('../emception/LlvmBoxProcess.mjs' as string)).default
+    const BinaryenBoxProcessClass = (await import('../emception/BinaryenBoxProcess.mjs' as string)).default
 
     // Step 1: Create the shared virtual filesystem
     postProgress('init', 'Initializing Emception virtual filesystem...')

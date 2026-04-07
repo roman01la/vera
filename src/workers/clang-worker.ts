@@ -55,11 +55,9 @@ self.onmessage = async (e: MessageEvent) => {
           return origFetch(input, init)
         }
 
-        // Load Emception modules
-        const [FileSystemModule, LlvmBoxModule] = await Promise.all([
-          import(/* @vite-ignore */ `${origin}/emception/FileSystem.mjs`),
-          import(/* @vite-ignore */ `${origin}/emception/LlvmBoxProcess.mjs`),
-        ])
+        // Load Emception modules (bundled by Vite)
+        const FileSystemModule = await import('../emception/FileSystem.mjs' as string)
+        const LlvmBoxModule = await import('../emception/LlvmBoxProcess.mjs' as string)
 
         // Create filesystem
         emFS = await new FileSystemModule.default()
