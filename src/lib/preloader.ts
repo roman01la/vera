@@ -7,7 +7,11 @@
 import { opfsHas, opfsWriteStream } from './opfs-store'
 
 const CACHE_NAME = 'vera-emception-v1'
-const OPFS_THRESHOLD_MB = 10
+
+// All .wasm and .pack files go to OPFS — Cache API for everything else
+function shouldUseOpfs(url: string): boolean {
+  return url.endsWith('.wasm') || url.endsWith('.pack')
+}
 
 // Ordered small → large so progress bar moves early
 const ASSETS = [
@@ -44,7 +48,7 @@ export async function preloadAssets(
   let loaded = 0
 
   for (const asset of ASSETS) {
-    const useOpfs = asset.size > OPFS_THRESHOLD_MB
+    const useOpfs = shouldUseOpfs(asset.url)
 
     // Check if already stored
     if (useOpfs) {
