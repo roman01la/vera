@@ -25,7 +25,12 @@ import FileSystemModule from '../emception/FileSystem.mjs'
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore
 import LlvmBoxModule from '../emception/LlvmBoxProcess.mjs'
-import { opfsRead } from '../lib/opfs-store'
+import verilatorHeaders from '../wasm-bundle/verilator-headers.json'
+import { loadSysrootLibs } from '../lib/sysroot-libs'
+import { assetUrl } from '../lib/asset-urls'
+import { installAssetFetchOverride } from '../lib/asset-fetch'
+
+installAssetFetchOverride()
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let emFS: any = null
@@ -41,30 +46,8 @@ self.onmessage = async (e: MessageEvent) => {
       try {
         const origin = msg.origin as string
 
-        // Serve large assets from OPFS, smaller from Cache API
-        const origFetch = globalThis.fetch
-        globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-          const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-          if (rawUrl.includes('.pack') || rawUrl.includes('.wasm')) {
-            const urlObj = new URL(rawUrl, self.location.origin)
-            const opfsResponse = await opfsRead(urlObj.pathname)
-            if (opfsResponse) return opfsResponse
-
-            const cache = await caches.open('vera-emception-v1')
-            const cached = await cache.match(urlObj.href)
-            if (cached) return cached
-
-            const response = await origFetch(input, init)
-            if (response.ok) {
-              cache.put(urlObj.href, response.clone())
-            }
-            return response
-          }
-          return origFetch(input, init)
-        }
-
         // Pre-fetch wasm-package.wasm (needed by FileSystem) — locateFile doesn't work in bundled mode
-        const wpResp = await fetch(`${origin}/emception/wasm-package/wasm-package.wasm`)
+        const wpResp = await fetch(`${origin}${assetUrl('/emception/wasm-package/wasm-package.wasm')}`)
         const wpBin = wpResp.ok ? new Uint8Array(await wpResp.arrayBuffer()) : undefined
 
         // Create filesystem
@@ -72,8 +55,8 @@ self.onmessage = async (e: MessageEvent) => {
 
         // Set up lazy packs
         const packUrls: Record<string, string> = {
-          emscripten: `${origin}/emception/packages/emscripten.pack`,
-          wasm: `${origin}/emception/packages/wasm.pack`,
+          emscripten: `${origin}${assetUrl('/emception/packages/emscripten.pack')}`,
+          wasm: `${origin}${assetUrl('/emception/packages/wasm.pack')}`,
         }
         emFS.mkdirTree('/lazy')
         for (const [name, url] of Object.entries(packUrls)) {
@@ -86,47 +69,40 @@ self.onmessage = async (e: MessageEvent) => {
         await emFS.preloadLazy('/lazy/wasm')       // has default llvm-box.wasm
         await emFS.preloadLazy('/lazy/emscripten')  // has sysroot headers + libs
 
-        // Load Verilator headers
+        // Load Verilator headers (bundled JSON)
+        const headers = verilatorHeaders as Record<string, string>
+        emFS.mkdirTree('/verilator/include')
+        for (const [name, content] of Object.entries(headers)) {
+          if (name.includes('/')) {
+            try { emFS.mkdirTree('/verilator/include/' + name.substring(0, name.lastIndexOf('/'))) } catch { /* exists */ }
+          }
+          emFS.writeFile(`/verilator/include/${name}`, content)
+        }
+        emFS.writeFile('/verilator/include/verilated_config.h', [
+          '#ifndef VERILATED_CONFIG_H_',
+          '#define VERILATED_CONFIG_H_',
+          '#define VERILATOR_PRODUCT "Verilator"',
+          '#define VERILATOR_VERSION "5.046"',
+          '#define VERILATOR_VERSION_INTEGER 5046000',
+          '#define VL_THREADED 0',
+          '#define VL_DEBUG 0',
+          '#define VL_COVERAGE 0',
+          '#endif',
+        ].join('\n'))
+
+        // Load optimized sysroot libs from concatenated bundle
+        try { emFS.mkdirTree('/opt/sysroot-lib') } catch { /* exists */ }
         try {
-          const headersResp = await fetch(`${origin}/wasm/verilator-headers.json`)
-          if (headersResp.ok) {
-            const headers: Record<string, string> = await headersResp.json()
-            emFS.mkdirTree('/verilator/include')
-            for (const [name, content] of Object.entries(headers)) {
-              if (name.includes('/')) {
-                try { emFS.mkdirTree('/verilator/include/' + name.substring(0, name.lastIndexOf('/'))) } catch { /* exists */ }
-              }
-              emFS.writeFile(`/verilator/include/${name}`, content)
-            }
-            // Write verilated_config.h
-            emFS.writeFile('/verilator/include/verilated_config.h', [
-              '#ifndef VERILATED_CONFIG_H_',
-              '#define VERILATED_CONFIG_H_',
-              '#define VERILATOR_PRODUCT "Verilator"',
-              '#define VERILATOR_VERSION "5.046"',
-              '#define VERILATOR_VERSION_INTEGER 5046000',
-              '#define VL_THREADED 0',
-              '#define VL_DEBUG 0',
-              '#define VL_COVERAGE 0',
-              '#endif',
-            ].join('\n'))
+          const sliced = await loadSysrootLibs(origin)
+          for (const [name, data] of Object.entries(sliced)) {
+            emFS.writeFile(`/opt/sysroot-lib/${name}`, data)
           }
         } catch { /* non-fatal */ }
-
-        // Load optimized sysroot libs
-        const libNames = ['libc.a', 'libc++.a', 'libc++abi.a', 'libcompiler_rt.a', 'libdlmalloc.a']
-        try { emFS.mkdirTree('/opt/sysroot-lib') } catch { /* exists */ }
-        await Promise.all(libNames.map(async (name: string) => {
-          try {
-            const resp = await fetch(`${origin}/wasm/sysroot-lib/${name}`)
-            if (resp.ok) emFS.writeFile(`/opt/sysroot-lib/${name}`, new Uint8Array(await resp.arrayBuffer()))
-          } catch { /* non-fatal */ }
-        }))
 
         // Pre-fetch LLVM 19 WASM binary (matches the emsdk 5.0.5 .mjs glue)
         let wasmBinary: Uint8Array | undefined
         try {
-          const resp = await fetch(`${origin}/wasm/llvm-box.wasm`)
+          const resp = await fetch(`${origin}${assetUrl('/wasm/llvm-box.wasm')}`)
           if (resp.ok) wasmBinary = new Uint8Array(await resp.arrayBuffer())
         } catch { /* fall back to pack version */ }
 

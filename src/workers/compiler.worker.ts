@@ -26,7 +26,12 @@ import LlvmBoxProcessClass from '../emception/LlvmBoxProcess.mjs'
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore
 import BinaryenBoxProcessClass from '../emception/BinaryenBoxProcess.mjs'
-import { opfsRead } from '../lib/opfs-store'
+import verilatorHeaders from '../wasm-bundle/verilator-headers.json'
+import { loadSysrootLibs } from '../lib/sysroot-libs'
+import { assetUrl } from '../lib/asset-urls'
+import { installAssetFetchOverride } from '../lib/asset-fetch'
+
+installAssetFetchOverride()
 
 // ---- Types ----
 
@@ -235,22 +240,8 @@ async function initEmception(): Promise<void> {
 }
 
 async function doInit(): Promise<void> {
-  postProgress('init', 'Checking for Emception artifacts...')
-
-  // Try to load real Emception artifacts from /emception/
-  const artifactsAvailable = await checkEmceptionArtifacts()
-
-  if (artifactsAvailable) {
-    postProgress('init', 'Loading Emception WASM modules...')
-    await loadRealEmception()
-  } else {
-    postProgress('init', 'Emception artifacts not found — using stub mode')
-    console.warn(
-      '[compiler.worker] Emception WASM artifacts not found in /emception/. ' +
-      'Running in stub mode. Run scripts/fetch-emception.sh to build/fetch artifacts.'
-    )
-    loadStubEmception()
-  }
+  postProgress('init', 'Loading Emception WASM modules...')
+  await loadRealEmception()
 
   // Write Verilator runtime files to the virtual filesystem.
   // These are imported as constants to avoid a dynamic import in the worker.
@@ -259,16 +250,6 @@ async function doInit(): Promise<void> {
 
   initialized = true
   self.postMessage({ type: 'ready' })
-}
-
-async function checkEmceptionArtifacts(): Promise<boolean> {
-  try {
-    // Check if the FileSystem module exists by attempting a HEAD request
-    const resp = await fetch('/emception/FileSystem.mjs', { method: 'HEAD' })
-    return resp.ok
-  } catch {
-    return false
-  }
 }
 
 async function loadRealEmception(): Promise<void> {
@@ -282,32 +263,6 @@ async function loadRealEmception(): Promise<void> {
   // thenables and must be awaited.
 
   try {
-    // Serve large assets from OPFS, smaller ones from Cache API
-    const CACHE_NAME = 'vera-emception-v1'
-    const origFetch = globalThis.fetch
-    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (rawUrl.includes('.pack') || rawUrl.includes('.wasm')) {
-        // Try OPFS first (for large files)
-        const urlObj = new URL(rawUrl, self.location.origin)
-        const opfsResponse = await opfsRead(urlObj.pathname)
-        if (opfsResponse) return opfsResponse
-
-        // Then Cache API (for smaller files)
-        const cache = await caches.open(CACHE_NAME)
-        const cached = await cache.match(urlObj.href)
-        if (cached) return cached
-
-        // Fall through to network
-        const response = await origFetch(input, init)
-        if (response.ok) {
-          cache.put(urlObj.href, response.clone())
-        }
-        return response
-      }
-      return origFetch(input, init)
-    }
-
     // Pre-fetch Emscripten module WASM binaries (locateFile doesn't work in bundled mode)
     postProgress('init', 'Loading WASM binaries...')
     const fetchBin = async (url: string): Promise<Uint8Array | undefined> => {
@@ -317,9 +272,9 @@ async function loadRealEmception(): Promise<void> {
       } catch { return undefined }
     }
     const [wasmPackageBinary, llvmWasmBinary, binaryenWasmBinary] = await Promise.all([
-      fetchBin('/emception/wasm-package/wasm-package.wasm'),
-      fetchBin('/wasm/llvm-box.wasm'),
-      fetchBin('/emception/binaryen/binaryen-box.wasm'),
+      fetchBin(assetUrl('/emception/wasm-package/wasm-package.wasm')),
+      fetchBin(assetUrl('/wasm/llvm-box.wasm')),
+      fetchBin(assetUrl('/emception/binaryen/binaryen-box.wasm')),
     ])
 
     // Step 1: Create the shared virtual filesystem (wasm-package.wasm needed)
@@ -333,8 +288,8 @@ async function loadRealEmception(): Promise<void> {
     // Pack URLs use .pack extension — the Vite middleware serves the pre-compressed
     // .pack.br files with Content-Encoding: br, so the browser decompresses transparently.
     const packUrls: Record<string, string> = {
-      emscripten: '/emception/packages/emscripten.pack',
-      wasm: '/emception/packages/wasm.pack',
+      emscripten: assetUrl('/emception/packages/emscripten.pack'),
+      wasm: assetUrl('/emception/packages/wasm.pack'),
     }
 
     emFS.mkdirTree('/lazy')
@@ -356,15 +311,12 @@ async function loadRealEmception(): Promise<void> {
     // We store the optimized sysroot libs to write AFTER the pack loads.
     postProgress('init', 'Loading optimized sysroot libraries...')
     const optimizedLibs: Array<{ name: string; data: Uint8Array }> = []
-    const libNames = ['libc.a', 'libc++.a', 'libc++abi.a', 'libcompiler_rt.a', 'libdlmalloc.a']
-    await Promise.all(libNames.map(async (name) => {
-      try {
-        const resp = await fetch(`/wasm/sysroot-lib/${name}`)
-        if (resp.ok) {
-          optimizedLibs.push({ name, data: new Uint8Array(await resp.arrayBuffer()) })
-        }
-      } catch { /* non-fatal */ }
-    }))
+    try {
+      const sliced = await loadSysrootLibs()
+      for (const [name, data] of Object.entries(sliced)) {
+        optimizedLibs.push({ name, data })
+      }
+    } catch { /* non-fatal */ }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     ;(self as any).__optimizedLibs = optimizedLibs
 
@@ -434,50 +386,22 @@ function loadStubEmception(): void {
 }
 
 /** Write Verilator runtime headers to the virtual filesystem.
- * Fetches the real headers from the bundled JSON to ensure full compatibility. */
+ * Headers are bundled into the worker via JSON import. */
 async function writeVerilatorRuntime(): Promise<void> {
   if (!fileSystem) return
 
   fileSystem.mkdirTree('/verilator/include')
 
-  // Try to load the real bundled headers
-  try {
-    const resp = await fetch('/wasm/verilator-headers.json')
-    if (resp.ok) {
-      const headers: Record<string, string> = await resp.json()
-      for (const [name, content] of Object.entries(headers)) {
-        const dir = name.includes('/') ? '/verilator/include/' + name.substring(0, name.lastIndexOf('/')) : null
-        if (dir) {
-          try { fileSystem.mkdirTree(dir) } catch { /* exists */ }
-        }
-        fileSystem.writeFile(`/verilator/include/${name}`, content)
-      }
-
-      // Write verilated_config.h (not in the bundle — it's generated at build time)
-      fileSystem.writeFile('/verilator/include/verilated_config.h', [
-        '#ifndef VERILATED_CONFIG_H_',
-        '#define VERILATED_CONFIG_H_',
-        '#define VERILATOR_PRODUCT "Verilator"',
-        '#define VERILATOR_VERSION "5.046"',
-        '#define VERILATOR_VERSION_INTEGER 5046000',
-        '#define VL_THREADED 0',
-        '#define VL_DEBUG 0',
-        '#define VL_COVERAGE 0',
-        '// VL_USER_STOP_MAYBE and VL_USER_FINISH_MAYBE intentionally NOT defined',
-        '// to use the default vl_stop_maybe/vl_finish_maybe from verilated.cpp',
-        '#endif',
-      ].join('\n'))
-
-      postProgress('init', `Loaded ${Object.keys(headers).length} Verilator runtime headers`)
-      return
+  const headers = verilatorHeaders as Record<string, string>
+  for (const [name, content] of Object.entries(headers)) {
+    const dir = name.includes('/') ? '/verilator/include/' + name.substring(0, name.lastIndexOf('/')) : null
+    if (dir) {
+      try { fileSystem.mkdirTree(dir) } catch { /* exists */ }
     }
-  } catch {
-    // Fall through to stub headers
+    fileSystem.writeFile(`/verilator/include/${name}`, content)
   }
 
-  postProgress('init', 'Using stub Verilator headers (verilator-headers.json not found)')
-
-  // Fallback: minimal stub headers
+  // Write verilated_config.h (not in the bundle — it's generated at build time)
   fileSystem.writeFile('/verilator/include/verilated_config.h', [
     '#ifndef VERILATED_CONFIG_H_',
     '#define VERILATED_CONFIG_H_',
@@ -487,127 +411,10 @@ async function writeVerilatorRuntime(): Promise<void> {
     '#define VL_THREADED 0',
     '#define VL_DEBUG 0',
     '#define VL_COVERAGE 0',
-    '#define VL_USER_STOP_MAYBE',
-    '#define VL_USER_FINISH_MAYBE',
     '#endif',
   ].join('\n'))
 
-  // verilated_types.h
-  fileSystem.writeFile('/verilator/include/verilated_types.h', [
-    '#ifndef VERILATED_TYPES_H_',
-    '#define VERILATED_TYPES_H_',
-    '#include <cstdint>',
-    '#include <string>',
-    'using vluint8_t = uint8_t;',
-    'using vluint16_t = uint16_t;',
-    'using vluint32_t = uint32_t;',
-    'using vluint64_t = uint64_t;',
-    'using vlsint8_t = int8_t;',
-    'using vlsint16_t = int16_t;',
-    'using vlsint32_t = int32_t;',
-    'using vlsint64_t = int64_t;',
-    'using EData = uint32_t;',
-    'using WData = uint32_t;',
-    'using WDataInP = const WData*;',
-    'using WDataOutP = WData*;',
-    'using QData = uint64_t;',
-    'using IData = uint32_t;',
-    'using SData = uint16_t;',
-    'using CData = uint8_t;',
-    '#endif',
-  ].join('\n'))
-
-  // verilated.h — minimal version
-  fileSystem.writeFile('/verilator/include/verilated.h', [
-    '#ifndef VERILATED_H_',
-    '#define VERILATED_H_',
-    '#include "verilated_config.h"',
-    '#include "verilated_types.h"',
-    '#include <cstdio>',
-    '#include <cstdlib>',
-    '#include <cstring>',
-    '#include <string>',
-    '#include <memory>',
-    '',
-    'class VerilatedContext {',
-    'public:',
-    '    VerilatedContext() = default;',
-    '    ~VerilatedContext() = default;',
-    '    void commandArgs(int argc, const char** argv) { (void)argc; (void)argv; }',
-    '    bool gotFinish() const { return m_gotFinish; }',
-    '    void gotFinish(bool f) { m_gotFinish = f; }',
-    '    uint64_t time() const { return m_time; }',
-    '    void time(uint64_t t) { m_time = t; }',
-    '    void timeInc(uint64_t add) { m_time += add; }',
-    'private:',
-    '    bool m_gotFinish = false;',
-    '    uint64_t m_time = 0;',
-    '};',
-    '',
-    'class Verilated final {',
-    'public:',
-    '    static void commandArgs(int argc, const char** argv) { (void)argc; (void)argv; }',
-    '    static void traceEverOn(bool flag) { (void)flag; }',
-    '    static bool gotFinish() { return s_gotFinish; }',
-    '    static void gotFinish(bool f) { s_gotFinish = f; }',
-    'private:',
-    '    static bool s_gotFinish;',
-    '};',
-    '',
-    'class VerilatedModule {',
-    'public:',
-    '    explicit VerilatedModule(const char* n) : m_name(n) {}',
-    '    virtual ~VerilatedModule() = default;',
-    '    const char* name() const { return m_name.c_str(); }',
-    'protected:',
-    '    std::string m_name;',
-    '};',
-    '',
-    '#define VL_MODULE(modname) class modname : public VerilatedModule',
-    '#define VL_SIG8(name, msb, lsb) CData name',
-    '#define VL_SIG16(name, msb, lsb) SData name',
-    '#define VL_SIG(name, msb, lsb) IData name',
-    '#define VL_SIG64(name, msb, lsb) QData name',
-    '#define VL_IN8(name, msb, lsb) CData name',
-    '#define VL_IN16(name, msb, lsb) SData name',
-    '#define VL_IN(name, msb, lsb) IData name',
-    '#define VL_IN64(name, msb, lsb) QData name',
-    '#define VL_OUT8(name, msb, lsb) CData name',
-    '#define VL_OUT16(name, msb, lsb) SData name',
-    '#define VL_OUT(name, msb, lsb) IData name',
-    '#define VL_OUT64(name, msb, lsb) QData name',
-    '#define VL_ATTR_COLD',
-    '#define VL_ATTR_HOT',
-    '#define VL_LIKELY(x) (x)',
-    '#define VL_UNLIKELY(x) (x)',
-    '',
-    'inline IData VL_RANDOM_I() { return static_cast<IData>(rand()); }',
-    'inline void VL_FINISH_MT(const char*, int) { Verilated::gotFinish(true); }',
-    'inline void VL_STOP_MT(const char*, int, bool) { Verilated::gotFinish(true); }',
-    '',
-    '#endif',
-  ].join('\n'))
-
-  // verilated.cpp
-  fileSystem.writeFile('/verilator/include/verilated.cpp', [
-    '#include "verilated.h"',
-    'bool Verilated::s_gotFinish = false;',
-  ].join('\n'))
-
-  // verilated_vcd_c.h stub
-  fileSystem.writeFile('/verilator/include/verilated_vcd_c.h', [
-    '#ifndef VERILATED_VCD_C_H_',
-    '#define VERILATED_VCD_C_H_',
-    '#include "verilated.h"',
-    'class VerilatedVcdC {',
-    'public:',
-    '    void open(const char*) {}',
-    '    void close() {}',
-    '    void dump(uint64_t) {}',
-    '    void flush() {}',
-    '};',
-    '#endif',
-  ].join('\n'))
+  postProgress('init', `Loaded ${Object.keys(headers).length} Verilator runtime headers`)
 }
 
 // ---- Object File Cache ----

@@ -13,6 +13,9 @@ const examples = [
   { name: 'uart_tx.v', label: 'UART TX' },
   { name: 'spi_master.v', label: 'SPI Master' },
   { name: 'pwm_generator.v', label: 'PWM Generator' },
+  { name: 'multi_pipe.v', label: 'Multi Pipeline' },
+  { name: 'picorv32_soc.v', label: 'PicoRV32 SoC' },
+  { name: 'tpu_16x16.v', label: 'TPU 16x16' },
 ]
 
 const fileList = computed(() => Array.from(store.files.keys()))

@@ -30,7 +30,12 @@ interface VerilatorModule {
   callMain(args: string[]): void
 }
 
-// Module factory — loaded from verilator_bin.js
+// Module factory — bundled from verilator_bin.js
+import verilatorBinSource from '../wasm-bundle/verilator_bin.js?raw'
+import { assetUrl } from '../lib/asset-urls'
+import { installAssetFetchOverride } from '../lib/asset-fetch'
+
+installAssetFetchOverride()
 let createVerilatorModule: ((opts?: object) => Promise<VerilatorModule>) | null = null
 let moduleReady = false
 
@@ -44,18 +49,9 @@ async function initModule(): Promise<void> {
   self.postMessage({ type: 'progress', message: 'Loading Verilator WASM...' })
 
   try {
-    // Import the Emscripten-generated JS module
-    // In Vite worker context, we load from the public directory
-    const response = await fetch('/wasm/verilator_bin.js')
-    if (!response.ok) {
-      throw new Error(`Failed to fetch verilator_bin.js: ${response.status}`)
-    }
-    const jsCode = await response.text()
-
-    // The MODULARIZE output assigns to a variable. We need to extract the factory.
-    // Emscripten MODULARIZE produces: var createVerilatorModule = (() => { ... })();
-    // We eval it in the worker scope.
-    const fn = new Function(jsCode + '\nreturn createVerilatorModule;')
+    // verilator_bin.js is an Emscripten MODULARIZE output bundled as a string.
+    // Eval it in the worker scope to extract the factory function.
+    const fn = new Function(verilatorBinSource + '\nreturn createVerilatorModule;')
     createVerilatorModule = fn() as (opts?: object) => Promise<VerilatorModule>
 
     // Eagerly instantiate the module to trigger WASM download + compilation.
@@ -63,7 +59,7 @@ async function initModule(): Promise<void> {
     self.postMessage({ type: 'progress', message: 'Compiling Verilator WASM...' })
     await createVerilatorModule({
       noInitialRun: true,
-      locateFile: (path: string) => `/wasm/${path}`,
+      locateFile: (path: string) => assetUrl(`/wasm/${path}`),
       print: () => {},
       printErr: () => {},
     })
@@ -98,7 +94,7 @@ async function verilate(
   // Create a fresh module instance for each run (clean filesystem state)
   const module = await createVerilatorModule({
     noInitialRun: true,
-    locateFile: (path: string) => `/wasm/${path}`,
+    locateFile: (path: string) => assetUrl(`/wasm/${path}`),
     print: (text: string) => { capturedStdout += text + '\n' },
     printErr: (text: string) => { capturedStderr += text + '\n' },
   })

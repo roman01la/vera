@@ -3,6 +3,11 @@ import { createPinia } from 'pinia'
 import './style.css'
 import App from './App.vue'
 import { preloadAssets } from './lib/preloader'
+import { installAssetFetchOverride } from './lib/asset-fetch'
+
+// Route .wasm/.pack/.br fetches through OPFS so brotli_wasm_bg.wasm and
+// any other .wasm assets are persisted between sessions.
+installAssetFetchOverride()
 
 // Show loading overlay
 const overlay = document.createElement('div')
@@ -21,8 +26,8 @@ const statusEl = overlay.querySelector('.preload-status') as HTMLElement
 const fillEl = overlay.querySelector('.preload-bar-fill') as HTMLElement
 
 preloadAssets((p) => {
-  const pct = Math.round((p.loaded / p.total) * 100)
-  statusEl.textContent = p.done ? 'Ready' : (p.bytes ? `${p.currentAsset} — ${p.bytes}` : p.currentAsset)
+  const pct = Math.round(p.fraction * 100)
+  statusEl.textContent = p.done ? 'Ready' : p.currentAsset
   fillEl.style.width = pct + '%'
 
   if (p.done) {
