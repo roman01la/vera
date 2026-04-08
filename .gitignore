@@ -16,6 +16,8 @@ public/wasm/
 public/emception/
 deploy/
 .wrangler/
+packages/
+src/wasm-bundle/
 
 # Editor directories and files
 .vscode/*
